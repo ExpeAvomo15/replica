@@ -1,0 +1,39 @@
+# Dependencias y compilación
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Claves: solo se sube el ejemplo sin valores
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Separatas y material de casting: NUNCA al repositorio (es público)
+*.pdf
+*.PDF
+*.doc
+*.docx
+/separatas/
+/material/
+
+# Audio y vídeo de ensayos y self-tapes
+*.mp3
+*.wav
+*.m4a
+*.mp4
+*.mov
+*.webm
+
+# Supabase CLI
+supabase/.temp/
+supabase/.branches/
+
+# Sistema y editor
+.DS_Store
+.vscode/
+.idea/
+.claude/settings.local.json
+*.log
