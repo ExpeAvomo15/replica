@@ -11,7 +11,7 @@ Interfaz en español, pensada primero para móvil.
 
 | Bloque | Qué incluye | Estado |
 | --- | --- | --- |
-| 1. Cimientos | Login, separatas, Storage, RLS, publicación | Construido; falta la prueba final en el móvil |
+| 1. Cimientos | Login, separatas, Storage, RLS, publicación | Terminado (enero de 2027) |
 | 2. Lectura con Claude | Detectar personajes y escenas (Edge Function) | Pendiente |
 | 3. Voces | Réplica con voz natural (ElevenLabs, Edge Function) | Pendiente |
 | 4. Ensayo con micro | Escuchar al actor y darle el pie | Pendiente |
@@ -67,6 +67,10 @@ supabase db push --dry-run     # no debe incluirla
   La compilación falla con cualquier otra clave.
 - Claves secretas de Supabase, Anthropic y ElevenLabs: solo en los secretos de las Edge Functions.
 - Bucket `separatas` privado, rutas `{user_id}/{separata_id}/original.pdf`.
+- Secreto `USUARIO_PERMITIDO_ID` (ya creado en Supabase): el único usuario que podrá
+  usar las Edge Functions. La función verifica primero la sesión y después compara
+  el usuario con ese valor. El valor nunca se escribe en el repo.
+- El registro de usuarios nuevos está desactivado en Supabase y debe seguir así.
 - RLS en toda tabla y política en todo bucket: cada usuario accede solo a lo suyo.
 - Pruebas siempre con escenas inventadas (`tests/escena.ts`).
 - Revisar la lista de archivos antes de cada push.
