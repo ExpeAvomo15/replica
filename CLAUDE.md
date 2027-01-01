@@ -19,22 +19,21 @@ terminada: no añadir pantallas, títulos, listas ni carpetas.
 - GitHub Pages con base `/replica/`.
 - Supabase: Auth (email y contraseña, sin registro), Postgres, Storage y Edge Functions.
 - `src/datos`: todo el acceso a Supabase. Las pantallas no lo llaman directamente, salvo Auth.
-- `src/ensayo`: `motor.ts` lleva la escena, `turno.ts` decide cuándo he terminado de
-  hablar, `micro.ts` mide el volumen, `locutor.ts` reproduce. Motor y turno van con tests.
-- `supabase/functions/_compartido`: lo que usan a la vez la web y las funciones (regla
-  clave, texto y clave de cada audio, control de acceso).
-- `supabase/functions/analizar-separata` (Claude) y `supabase/functions/voces`
-  (ElevenLabs). `index.ts` solo conecta piezas; la lógica está en módulos sin Deno, con tests.
+- `src/ensayo`: `voces.ts` (voces del dispositivo y reparto), `turnos.ts` (qué dice cada
+  cual), `motor.ts` (lleva la escena), `turno.ts` (decide cuándo he terminado de hablar),
+  `micro.ts` (mide el volumen) y `locutor.ts` (habla). Todo con tests salvo `micro.ts`.
+- `supabase/functions/analizar-separata` (Claude) es la única función. `index.ts` solo
+  conecta piezas; la lógica está en módulos sin Deno, con tests.
 - `pruebas/`: escenas inventadas, creación de PDF al vuelo y prueba real del análisis.
 - `src/estilos.css`: un solo color de acento.
 
 ### REGLA CLAVE: qué dice la app en voz alta
 
-`lineasQueDiceLaApp()` en `supabase/functions/_compartido/replicas.ts` es la ÚNICA función
-que lo decide. Pasan por ella la web (qué suena) y la función `voces` (qué se genera). Solo diálogos de otros personajes: nunca
+`lineasQueDiceLaApp()` en `src/lib/replicas.ts` es la ÚNICA función que lo decide.
+Pasan por ella el ensayo y "Escuchar". Solo diálogos de otros personajes: nunca
 acotaciones, ni mis frases (tampoco las que digo a la vez que otros), ni frases sin
 personaje asignado. Sin personaje elegido no dice nada. De cada línea se lee `texto`;
-`acotacion` y `direccion` nunca se pronuncian.
+`acotacion`, `ritmo` y `pausa` nunca se pronuncian.
 
 ### Análisis con Claude
 
@@ -56,25 +55,28 @@ personaje asignado. Sin personaje elegido no dice nada. De cada línea se lee `t
   `(V.O.)` es acotación de la frase; `(CONT.)` se descarta.
 - La función usa la sesión del usuario y RLS, nunca `service_role`.
 
-### Voces (ElevenLabs)
+### Voces (las del navegador)
 
-- Modelo `eleven_v4`: el más expresivo por API en enero de 2027. Un audio por frase y personaje.
-- Claude añade a cada diálogo una `direccion` (1 a 3 etiquetas en inglés). Se envía entre
-  corchetes, que es como v4 recibe indicaciones. Los corchetes del texto se quitan.
-- Voces de la biblioteca de ElevenLabs: por API exigen **plan de pago**. Se ordenan por
-  país (España por defecto), edad y uso (conversación antes que locución). La elegida se
-  guarda en `personajes.voz_id`: no cambia sola.
-- Cada audio tiene una clave = huella de modelo + voz + texto enviado. Solo se genera si no
-  existe esa clave. `reservar_audio()` lo bloquea antes de gastar.
-- Límite: 10.000 caracteres por escena, contando lo regenerado (`LIMITE_CARACTERES`).
-- Tabla `audios`: audios y caracteres gastados. Nunca texto. Sobrevive a la separata.
-- La velocidad (0,7 a 1,3) se aplica al reproducir: no regenera.
+- Web Speech API (`speechSynthesis`): gratis y sin servidor propio. Cada dispositivo tiene
+  las suyas, y pueden llegar tarde (`voiceschanged`) o por partes.
+- Solo español. Orden: el acento que indique la separata o, si no, `es-ES`; luego naturales.
+- La API no dice el sexo: sale de las listas de nombres de `voces.ts`. Si un nombre no está,
+  queda "sin identificar". Nunca se adivina.
+- Una voz distinta por personaje. Si no llegan, se repite con otro tono. Si no hay ninguna
+  de ese sexo, se avisa.
+- Voz y velocidad elegidas: en `localStorage` (`replica:voces`), por dispositivo.
+- `localService` distingue "en el dispositivo" de "en línea" (el texto va a Microsoft o Google).
+- Claude da a cada diálogo `ritmo` (lento, normal, rapido) y `pausa` (ninguna, corta, larga).
+  `turnos.ts` los convierte en velocidad y silencio.
+- Si una frase es de varios a la vez, la dice el primero: el navegador no mezcla voces.
+- Fallos cubiertos en `locutor.ts`: textos largos que se cortan (trozos de 120 letras),
+  aviso de fin que no llega (mira `speaking`, el avance por palabras y un tiempo máximo) y
+  frases que se pierden (un reintento). Si no puede sonar, el ensayo se pausa y avisa.
 
 ### Ensayo
 
-- Safari exige activar audio y micro dentro del toque en "Empezar". Por eso
-  `locutor.desbloquear()` y `Micro.abrir()` van antes de cualquier `await`, y se reutilizan
-  siempre los mismos `<audio>`.
+- Safari exige activar voz y micro dentro del toque en "Empezar". Por eso
+  `locutor.desbloquear()` y `Micro.abrir()` van antes de cualquier `await`.
 - El micro se desactiva mientras suena la réplica. Solo se mide el volumen: nada se graba
   ni se envía.
 - Da paso cuando se ha oído voz suficiente para la longitud de la frase y hay silencio. Si
@@ -88,7 +90,7 @@ personaje asignado. Sin personaje elegido no dice nada. De cada línea se lee `t
   entre reintentos. Primero el archivo y luego la ficha, con upsert. Si algo
   falla se retira el archivo. Si no hay red para retirarlo, la ruta queda
   apuntada en `localStorage` (`pendientes.ts`) y se limpia al abrir la lista.
-- **Borrar**: primero audios y PDF, después la ficha. Storage no da error cuando
+- **Borrar**: primero el PDF, después la ficha. Storage no da error cuando
   no borra nada, por eso se comprueba.
 - `titulo`, `proyecto` y `fecha_limite` siguen en la tabla, pero la app no los enseña.
 - **Permisos explícitos** en la migración: Supabase ya no expone las tablas
@@ -110,7 +112,6 @@ npx supabase migration list --remote
 npx supabase db push --remote --dry-run
 npx supabase db push --remote
 npx supabase functions deploy analizar-separata --use-api
-npx supabase functions deploy voces --use-api
 npx supabase secrets list          # solo nombres; nunca mostrar valores
 ```
 
@@ -121,10 +122,9 @@ Orden al publicar: migración, función y, al final, push a `main`.
 - El repo es público. Nunca subir separatas, PDF, `.env` ni claves secretas.
 - En el front solo van la URL de Supabase y la clave pública (`sb_publishable_...`).
   La compilación falla con cualquier otra clave.
-- Claves secretas de Supabase, Anthropic (`ANTHROPIC_API_KEY`) y ElevenLabs
-  (`ELEVENLABS_API_KEY`): solo en los secretos de las Edge Functions.
-- Buckets privados: `separatas` (`{user_id}/{separata_id}/original.pdf`) y `audios`
-  (`{user_id}/{separata_id}/*.mp3`).
+- Claves secretas de Supabase y Anthropic (`ANTHROPIC_API_KEY`): solo en los secretos de
+  la Edge Function.
+- Bucket privado `separatas`: `{user_id}/{separata_id}/original.pdf`.
 - Secreto `USUARIO_PERMITIDO_ID` (ya creado en Supabase): el único usuario que podrá
   usar las Edge Functions. La función verifica primero la sesión y después compara
   el usuario con ese valor. El valor nunca se escribe en el repo.

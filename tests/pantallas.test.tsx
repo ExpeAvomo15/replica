@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EDGE, instalarVoces } from './vocesFalsas'
 import { ESCENA, ID, pdfDePrueba, separata } from './escena'
 
 const auth = vi.hoisted(() => ({ sesion: null as unknown }))
@@ -28,15 +29,6 @@ vi.mock('../src/datos/escena', () => ({
   pedirAnalisis: vi.fn(),
   elegirPersonaje: vi.fn(),
   corregirLinea: vi.fn(),
-}))
-vi.mock('../src/datos/voces', async (original) => ({
-  ...(await original<typeof import('../src/datos/voces')>()),
-  audiosListos: vi.fn(),
-  repartirVoces: vi.fn(),
-  cambiarVoz: vi.fn(),
-  generarAudio: vi.fn(),
-  urlDeAudio: vi.fn(),
-  guardarVelocidad: vi.fn(),
   guardarSexo: vi.fn(),
 }))
 vi.mock('../src/ensayo/micro', () => ({ Micro: { abrir: vi.fn() } }))
@@ -45,15 +37,14 @@ import { App } from '../src/App'
 import * as escena from '../src/datos/escena'
 import * as datos from '../src/datos/separatas'
 import type { Personaje, Separata } from '../src/datos/tipos'
-import * as voces from '../src/datos/voces'
 import { Micro } from '../src/ensayo/micro'
 
 const personaje = (id: string, nombre: string, cambios: Partial<Personaje> = {}): Personaje => ({
   id, nombre, orden: 1, user_id: 'yo', separata_id: ID, sexo: 'mujer', edad: null, caracter: null,
-  relacion: null, acento: null, voz_id: `voz-${id}`, voz_nombre: `Voz de ${id}`, velocidad: 1, ...cambios,
+  relacion: null, acento: null, ...cambios,
 })
 const linea = (id: string, texto: string, personajes: string[], acotacion: string | null = null) => ({
-  id, texto, personajes, acotacion, direccion: 'whispers', tipo: 'dialogo' as const,
+  id, texto, personajes, acotacion, ritmo: 'normal' as const, pausa: 'ninguna' as const, tipo: 'dialogo' as const,
 })
 const ESCENA_LISTA = {
   personajes: [personaje('n', 'NEREA'), personaje('b', 'BRUNO'), personaje('l', 'LOLA')],
@@ -71,29 +62,21 @@ const lista = (cambios: Partial<Separata> = {}, e = ESCENA_LISTA) => {
 }
 const boton = (name: string | RegExp) => screen.findByRole('button', { name })
 
-const sonidos: string[] = []
+let navegador: ReturnType<typeof instalarVoces>
 beforeEach(() => {
-  for (const f of [...Object.values(datos), ...Object.values(escena), ...Object.values(voces)]) {
+  for (const f of [...Object.values(datos), ...Object.values(escena)]) {
     if (vi.isMockFunction(f)) f.mockReset().mockResolvedValue(undefined)
   }
   vi.mocked(Micro.abrir).mockReset().mockResolvedValue(null)
   auth.sesion = { user: { id: 'yo' } }
-  vi.mocked(voces.audiosListos).mockResolvedValue(new Set())
-  vi.mocked(voces.urlDeAudio).mockImplementation(async (ruta) => `blob:${ruta}`)
-  sonidos.length = 0
-  // jsdom no implementa ni los diálogos modales ni el audio.
+  localStorage.clear()
+  navegador = instalarVoces(EDGE)
+  // jsdom no implementa los diálogos modales.
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true
   }
   HTMLDialogElement.prototype.close = function () {
     this.open = false
-  }
-  HTMLMediaElement.prototype.pause = () => {}
-  HTMLMediaElement.prototype.play = async function () {
-    if (this.src.startsWith('blob:')) {
-      sonidos.push(this.src)
-      setTimeout(() => this.onended?.(new Event('ended')), 5)
-    }
   }
 })
 afterEach(() => {
@@ -165,7 +148,6 @@ it('pregunta quién soy y no enseña nada más', async () => {
   render(<App />)
   await userEvent.click(await boton(/^NEREA.*2 réplicas/))
   expect(escena.elegirPersonaje).toHaveBeenCalledWith(ID, 'n')
-  expect(voces.repartirVoces).not.toHaveBeenCalled()
   expect(screen.queryByText('Escena')).toBeNull()
 })
 
@@ -195,7 +177,7 @@ it('"Nueva separata" pide confirmación antes de borrar', async () => {
   render(<App />)
   await userEvent.click(await boton('Nueva separata'))
   expect(datos.borrarSeparata).not.toHaveBeenCalled()
-  expect(screen.getByRole('dialog').textContent).toContain('su PDF y sus audios')
+  expect(screen.getByRole('dialog').textContent).toContain('su PDF')
   vi.mocked(datos.obtenerActual).mockResolvedValue(null)
   await userEvent.click(await boton('Borrar'))
   expect(await boton('Preparar escena')).toBeDefined()
@@ -203,61 +185,65 @@ it('"Nueva separata" pide confirmación antes de borrar', async () => {
 })
 
 describe('voces', () => {
-  const sinVoz = { voz_id: null, voz_nombre: null }
-  it('reparte las voces solo una vez, sin gastar', async () => {
-    const [n, b, l] = ESCENA_LISTA.personajes as [Personaje, Personaje, Personaje]
-    lista({ mi_personaje_id: 'b' }, { ...ESCENA_LISTA, personajes: [{ ...n, ...sinVoz }, b, l] })
-    render(<App />)
-    await waitFor(() => expect(voces.repartirVoces).toHaveBeenCalledExactlyOnceWith(ID))
-    expect(voces.generarAudio).not.toHaveBeenCalled()
-  })
+  const [n, b, l] = ESCENA_LISTA.personajes as [Personaje, Personaje, Personaje]
 
-  it('si no sabe el sexo, lo pregunta antes de buscar voz', async () => {
-    const [n, b, l] = ESCENA_LISTA.personajes as [Personaje, Personaje, Personaje]
+  it('si no sabe el sexo, lo pregunta antes de dar voz', async () => {
     lista(
       { mi_personaje_id: 'b' },
-      { ...ESCENA_LISTA, personajes: [{ ...n, ...sinVoz, sexo: 'sin determinar' }, b, l] },
+      { ...ESCENA_LISTA, personajes: [{ ...n, sexo: 'sin determinar' }, b, l] },
     )
     render(<App />)
     expect(await screen.findByText('¿Qué voz tiene NEREA?')).toBeDefined()
-    expect(voces.repartirVoces).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Empezar' })).toBeNull()
     await userEvent.click(await boton('De mujer'))
-    expect(voces.guardarSexo).toHaveBeenCalledWith('n', 'mujer')
+    expect(escena.guardarSexo).toHaveBeenCalledWith('n', 'mujer')
   })
 
-  it('genera solo lo que falta, nunca lo mío, y luego deja empezar', async () => {
+  it('espera a las voces si llegan tarde', async () => {
+    navegador = instalarVoces([])
     lista({ mi_personaje_id: 'b' })
     render(<App />)
-    await userEvent.click(await boton('Generar voces'))
+    expect(await screen.findByText('Buscando voces…')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Empezar' })).toBeNull()
+    act(() => navegador.llegan(EDGE))
+    expect(await screen.findByText('Elvira · en línea')).toBeDefined()
+    expect(screen.getByText('Ximena · en línea')).toBeDefined()
     expect(await boton('Empezar')).toBeDefined()
-    const pedidas = vi.mocked(voces.generarAudio).mock.calls.map(([, p]) => `${p.lineaId}${p.personajeId}`)
-    expect(pedidas.sort()).toEqual(['2n', '5l'])
   })
 
-  it('si falla una voz, para y lo explica sin seguir gastando', async () => {
-    lista({ mi_personaje_id: 'l' })
-    vi.mocked(voces.generarAudio).mockRejectedValue({ message: 'Failed to fetch' })
+  it('avisa si no hay voz del sexo del personaje', async () => {
+    navegador = instalarVoces(EDGE.filter((v) => !/Pablo|lvaro|Jorge/.test(v.name)))
+    lista({ mi_personaje_id: 'b' }, { ...ESCENA_LISTA, personajes: [n, b, { ...l, sexo: 'hombre' }] })
     render(<App />)
-    await userEvent.click(await boton('Generar voces'))
-    expect((await screen.findByRole('alert')).textContent).toContain('conexión')
-    expect(vi.mocked(voces.generarAudio).mock.calls.length).toBeLessThanOrEqual(2)
-    expect(await boton('Generar voces')).toBeDefined()
+    expect(await screen.findByText(/No encuentro ninguna voz de hombre.*LOLA sonará con/)).toBeDefined()
   })
 
-  it('escuchar genera una sola frase de ese personaje', async () => {
+  it('cambiar voz enseña todas las españolas y recuerda voz y velocidad', async () => {
     lista({ mi_personaje_id: 'b' })
     render(<App />)
-    await userEvent.click(await boton('Escuchar a LOLA'))
-    await waitFor(() => expect(sonidos).toHaveLength(1))
-    expect(voces.generarAudio).toHaveBeenCalledOnce()
-    expect(sonidos[0]).toContain('/5-')
+    await userEvent.click(await boton('Cambiar voz de LOLA'))
+    const opciones = within(screen.getByRole('dialog')).getAllByRole('button')
+    expect(opciones).toHaveLength(EDGE.filter((v) => v.lang.startsWith('es')).length + 1)
+    await userEvent.click(await boton(/^Dalia.*mujer · México · natural · en línea/))
+    fireEvent.change(screen.getByLabelText('Velocidad de LOLA'), { target: { value: '1.2' } })
+    cleanup()
+    render(<App />)
+    expect(await screen.findByText('Dalia · en línea')).toBeDefined()
+    expect(screen.getByText('Elvira · en línea')).toBeDefined() // NEREA conserva la suya
+    expect(screen.getByLabelText<HTMLInputElement>('Velocidad de LOLA').value).toBe('1.2')
+  })
+
+  it('escuchar dice una frase de ese personaje, sin acotación', async () => {
+    lista({ mi_personaje_id: 'b' })
+    render(<App />)
+    await userEvent.click(await boton('Escuchar a NEREA'))
+    await waitFor(() => expect(navegador.dichas()).toEqual(['¿Oyes eso?']))
   })
 })
 
 it('ensaya la escena: mi personaje no suena nunca y la barra espaciadora da paso', async () => {
   lista({ mi_personaje_id: 'b' })
   render(<App />)
-  await userEvent.click(await boton('Generar voces'))
   await userEvent.click(await boton('Empezar'))
   const ensayo = within(await screen.findByRole('dialog', { name: 'Ensayo' }))
   await waitFor(() => expect(ensayo.getByText('Te toca')).toBeDefined())
@@ -271,5 +257,5 @@ it('ensaya la escena: mi personaje no suena nunca y la barra espaciadora da paso
   )
   await userEvent.click(ensayo.getByRole('button', { name: 'Sigue' }))
   await waitFor(() => expect(ensayo.getByText('Fin de la escena')).toBeDefined())
-  expect(sonidos.map((s) => /\/(\d)-/.exec(s)?.[1])).toEqual(['2', '5'])
+  expect(navegador.dichas()).toEqual(['¿Oyes eso?', 'Esperadme.'])
 })

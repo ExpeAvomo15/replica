@@ -40,6 +40,7 @@ export class Micro {
   /** Mientras suena la réplica, el micro está desactivado. */
   escuchar(si: boolean) {
     for (const t of this.flujo.getAudioTracks()) t.enabled = si
+    if (si) this.despertar() // en iPhone, la voz de la app puede dejarlo suspendido
   }
 
   /** Tras una llamada o un cambio de app, Safari deja el audio suspendido. */
@@ -48,6 +49,10 @@ export class Micro {
   }
 
   volumen(): number {
+    if (this.contexto.state !== 'running') {
+      this.despertar()
+      return 0
+    }
     this.analizador.getFloatTimeDomainData(this.datos)
     let suma = 0
     for (const v of this.datos) suma += v * v

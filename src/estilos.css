@@ -409,10 +409,30 @@ dialog form {
   touch-action: pan-y;
 }
 
-progress {
+.voces {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 8rem;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.voces .boton {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   width: 100%;
-  height: 0.6rem;
-  accent-color: var(--foco);
+  text-align: left;
+}
+
+.voces .tenue {
+  font-size: 0.95rem;
+  font-weight: 400;
+}
+
+.voces .boton[aria-pressed='true'] {
+  border-color: var(--foco);
 }
 
 /* Guion: cada frase se toca para corregirla */

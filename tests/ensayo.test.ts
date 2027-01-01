@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Dicho } from '../src/ensayo/locutor'
 import { Motor } from '../src/ensayo/motor'
 import type { Situacion, Turno } from '../src/ensayo/motor'
 import { DetectorTurno } from '../src/ensayo/turno'
@@ -54,12 +55,14 @@ describe('detector de turno', () => {
 describe('motor', () => {
   beforeEach(() => void vi.useFakeTimers())
   afterEach(() => void vi.useRealTimers())
-  const suena = (url: string) => [{ url, velocidad: 1 }]
+  const suena = (voz: string, texto = 'Hola', pausaMs = 0): Dicho => ({
+    voz, texto, pausaMs, velocidad: 1, tono: 1,
+  })
   const ESCENA: Turno[] = [
     { lineaId: '1', texto: 'Hola', app: suena('ana') },
     { lineaId: '2', texto: 'Buenas', app: suena('leo') },
     { lineaId: '3', texto: 'No.', app: null },
-    { lineaId: '4', texto: '...', app: [] },
+    { lineaId: '4', texto: '...', app: suena('nadie', '...') },
     { lineaId: '5', texto: 'Ya.', app: suena('ana2') },
   ]
   function montar({ conMicro = true, turnos = ESCENA } = {}) {
@@ -70,9 +73,9 @@ describe('motor', () => {
     let volumen = SALA
     let cortar = () => {}
     const locutor = {
-      reproducir: vi.fn(async ([s]: { url: string }[]) => {
+      reproducir: vi.fn(async ({ voz }: Dicho) => {
         expect(escuchando).toBe(false)
-        pasos.push(s!.url)
+        pasos.push(voz)
         sonando = true
         const entero = await new Promise<boolean>((r) => {
           cortar = () => r(false)
@@ -117,6 +120,14 @@ describe('motor', () => {
     await pasa(5000)
     expect(m.pasos).toEqual(['ana', 'leo', 'ana2'])
     expect(m.ahora()).toMatchObject({ indice: 5, fase: 'fin' })
+  })
+  it('respeta la pausa antes de hablar', async () => {
+    const m = montar({ turnos: [{ lineaId: '1', texto: 'Ya.', app: suena('ana', 'Ya.', 1000) }] })
+    void m.motor.ir(0)
+    await pasa(900)
+    expect(m.pasos).toEqual([])
+    await pasa(200)
+    expect(m.pasos).toEqual(['ana'])
   })
   it('sin micro espera a "Sigue"', async () => {
     const m = montar({ conMicro: false })

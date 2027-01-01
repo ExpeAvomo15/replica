@@ -37,13 +37,13 @@ export type Personaje = {
   caracter: string | null
   relacion: string | null
   acento: string | null
-  voz_id: string | null
-  voz_nombre: string | null
-  /** De 0,7 a 1,3. Se aplica al reproducir, no al generar. */
-  velocidad: number
 }
 
 export type TipoLinea = 'dialogo' | 'acotacion' | 'encabezado'
+
+export type Ritmo = 'lento' | 'normal' | 'rapido'
+/** Silencio antes de empezar a hablar. */
+export type Pausa = 'ninguna' | 'corta' | 'larga'
 
 type FilaLinea = {
   id: string
@@ -53,17 +53,9 @@ type FilaLinea = {
   tipo: TipoLinea
   texto: string
   acotacion: string | null
-  /** Cómo decirla (emoción, intención, ritmo). Nunca se pronuncia. */
-  direccion: string | null
-}
-
-/** Audio generado y caracteres que costó. */
-type FilaAudio = {
-  separata_id: string | null
-  linea_id: string
-  clave: string
-  caracteres: number
-  listo: boolean
+  /** Cómo decirla. Nunca se pronuncian. */
+  ritmo: Ritmo
+  pausa: Pausa
 }
 
 type FilaLineaPersonaje = {
@@ -74,7 +66,10 @@ type FilaLineaPersonaje = {
 }
 
 /** Una línea de la escena con quienes la dicen (varios si hablan a la vez). */
-export type Linea = Pick<FilaLinea, 'id' | 'tipo' | 'texto' | 'acotacion' | 'direccion'> & {
+export type Linea = Pick<
+  FilaLinea,
+  'id' | 'tipo' | 'texto' | 'acotacion' | 'ritmo' | 'pausa'
+> & {
   personajes: string[]
 }
 
@@ -101,7 +96,6 @@ export type BaseDeDatos = {
       personajes: Tabla<Personaje>
       lineas: Tabla<FilaLinea>
       lineas_personajes: Tabla<FilaLineaPersonaje>
-      audios: Tabla<FilaAudio>
     }
     Views: Record<string, never>
     Functions: {

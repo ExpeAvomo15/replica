@@ -1,6 +1,5 @@
 import { EscenaSchema } from './esquema.ts'
 import type { Escena } from './esquema.ts'
-import { etiquetas } from '../_compartido/audio.ts'
 import { crearBuscador } from './literal.ts'
 
 export type Motivo = 'esquema' | 'sin_dialogo' | 'no_literal'
@@ -81,7 +80,8 @@ export function validarEscena(respuesta: unknown, original: string | null): Esce
       personajes: esDialogo ? [...new Set(quienes)] : [],
       acotacion: esDialogo ? recortar(l.acotacion, 2000) : null,
       texto: literal ?? texto,
-      direccion: esDialogo ? etiquetas(l.direccion).join(', ') || null : null,
+      ritmo: esDialogo ? l.ritmo : 'normal',
+      pausa: esDialogo ? l.pausa : 'ninguna',
     }
   })
 

@@ -14,7 +14,8 @@ const LineaSchema = z.object({
   personajes: z.array(z.int()),
   acotacion: z.string().nullable(),
   texto: z.string(),
-  direccion: z.string().nullable(),
+  ritmo: z.enum(['lento', 'normal', 'rapido']),
+  pausa: z.enum(['ninguna', 'corta', 'larga']),
 })
 
 /** Lo que se le pide a Claude. Las reglas que el esquema no expresa van en validar(). */

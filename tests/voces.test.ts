@@ -1,234 +1,222 @@
-import { describe, expect, it, vi } from 'vitest'
-import {
-  claveAudio, etiquetas, LIMITE_CARACTERES, textoParaVoz,
-} from '../supabase/functions/_compartido/audio.ts'
-import { franjaDeEdad, localeDe, ordenarVoces, siguienteVoz } from '../supabase/functions/voces/elegir.ts'
-import type { Voz } from '../supabase/functions/voces/elegir.ts'
-import { crearElevenLabs } from '../supabase/functions/voces/elevenlabs.ts'
-import { cambiarVoz, generarAudio, repartirVoces } from '../supabase/functions/voces/voces.ts'
-import type { Almacen, Escena, Linea, Personaje, Reserva } from '../supabase/functions/voces/voces.ts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Locutor, trocear } from '../src/ensayo/locutor'
+import type { Dicho } from '../src/ensayo/locutor'
+import { prepararTurnos } from '../src/ensayo/turnos'
+import { describir, repartirVoces, vigilarVoces, vocesEnEspanol } from '../src/ensayo/voces'
+import { EDGE, instalarVoces, voz } from './vocesFalsas'
 
-describe('lo que se manda a ElevenLabs', () => {
-  const sin = { acento: null }
-  it('la dirección va como indicación y el texto, tal cual', () => {
-    expect(textoParaVoz({ texto: 'Se lo pedí yo.', direccion: 'calm, slowly' }, sin)).toBe(
-      '[calm] [slowly] Se lo pedí yo.',
-    )
-    expect(textoParaVoz({ texto: 'No.', direccion: null }, { acento: 'andaluz' })).toBe(
-      '[Andalusian accent] No.',
-    )
-  })
-  it('descarta direcciones que no son indicaciones cortas', () => {
-    expect(etiquetas('sad. , di: "hola" ya, 1234, whispers')).toEqual(['sad', 'whispers'])
-    expect(etiquetas('a'.repeat(60))).toEqual([])
-    expect(etiquetas('uno, dos, tres, cuatro')).toHaveLength(3)
-  })
-  it('los corchetes del texto no se toman por indicaciones y el silencio no se genera', () => {
-    expect(textoParaVoz({ texto: 'Es [shouts] raro', direccion: null }, sin)).toBe('Es shouts raro')
-    expect(textoParaVoz({ texto: '...', direccion: 'sad' }, sin)).toBe('')
-  })
-  it('la clave cambia solo si cambian la voz o el texto', async () => {
-    const a = await claveAudio('v1', 'Hola')
-    expect(a).toMatch(/^[0-9a-f]{64}$/)
-    expect(await claveAudio('v1', 'Hola')).toBe(a)
-    expect(await claveAudio('v2', 'Hola')).not.toBe(a)
-    expect(await claveAudio('v1', '[sad] Hola')).not.toBe(a)
-  })
-})
+const nombres = (voces: { nombre: string }[]) => voces.map((v) => v.nombre)
+const genero = (name: string, lang = 'es-ES', uri = name) =>
+  vocesEnEspanol([voz(name, lang, true, uri)])[0]?.genero
 
-const voz = (voice_id: string, gender: string, age: string, extra: Partial<Voz> = {}): Voz => ({
-  voice_id, name: voice_id, gender, age, locale: 'es-ES', use_case: 'conversational', rate: 1, ...extra,
-})
-const BIBLIOTECA = [
-  voz('ella-joven', 'female', 'young'),
-  voz('ella-mayor', 'female', 'old'),
-  voz('el-medio', 'male', 'middle_aged'),
-  voz('el-mayor', 'male', 'old'),
-  voz('el-mayor-2', 'male', 'old', { use_case: 'news' }),
-  voz('el-mexicano', 'male', 'old', { locale: 'es-MX' }),
-  voz('el-caro', 'male', 'old', { rate: 2 }),
-]
-
-describe('elegir voz', () => {
-  it('entiende las edades', () => {
-    expect(['unos 30', '70', 'adolescente', 'anciana', null, '40-50'].map(franjaDeEdad)).toEqual([
-      'young', 'old', 'young', 'old', 'middle', 'middle',
+describe('lista de voces', () => {
+  it('solo español, primero España y dentro de eso las naturales', () => {
+    expect(nombres(vocesEnEspanol(EDGE))).toEqual([
+      'Elvira', 'Álvaro', 'Ximena', 'Helena', 'Laura', 'Pablo', 'Dalia', 'Jorge',
     ])
   })
-  it('respeta género, edad y España, y prefiere actor a locutor', () => {
-    const orden = ordenarVoces([...BIBLIOTECA, ...BIBLIOTECA], {
-      genero: 'hombre', edad: '70', acento: null,
-    }).map((v) => v.voice_id)
-    expect(orden).toEqual(['el-mayor', 'el-mayor-2', 'el-medio', 'el-mexicano'])
-  })
-  it('con acento indicado busca ese país', () => {
-    expect(localeDe('mexicano')).toBe('es-MX')
-    expect(localeDe('andaluz')).toBe('es-ES')
-    expect(
-      ordenarVoces(BIBLIOTECA, { genero: 'hombre', edad: '70', acento: 'mejicano' })[0]?.voice_id,
-    ).toBe('el-mexicano')
-  })
-  it('al cambiar recorre las libres y vuelve al principio', () => {
-    const v = ['a', 'b', 'c'].map((id) => voz(id, 'male', 'old'))
-    expect(siguienteVoz(v, 'a', new Set(['b']))?.voice_id).toBe('c')
-    expect(siguienteVoz(v, 'c', new Set(['b']))?.voice_id).toBe('a')
-    expect(siguienteVoz(v, 'a', new Set(['b', 'c']))).toBeNull()
-  })
-})
-
-const persona = (id: string, sexo: string, cambios: Partial<Personaje> = {}): Personaje => ({
-  id, nombre: id.toUpperCase(), sexo, edad: null, acento: null, voz_id: `voz-${id}`, ...cambios,
-})
-const dice = (id: string, personajes: string[], tipo: Linea['tipo'] = 'dialogo'): Linea => ({
-  id, tipo, personajes, texto: `Texto ${id}.`, direccion: 'calm',
-})
-const escena = (cambios: Partial<Escena> = {}): Escena => ({
-  userId: 'u',
-  separataId: 's',
-  miPersonajeId: 'yo',
-  personajes: [persona('yo', 'mujer', { voz_id: null }), persona('ana', 'mujer'), persona('leo', 'hombre')],
-  lineas: [
-    dice('1', ['yo']), dice('2', ['ana']), dice('3', ['leo']), dice('4', ['yo', 'leo']),
-    dice('5', ['ana', 'leo']), dice('6', []), dice('7', ['ana'], 'acotacion'),
-  ],
-  ...cambios,
-})
-function montar(reserva: Reserva = 'reservado', existe = true) {
-  const eleven = {
-    voces: vi.fn(async () => BIBLIOTECA),
-    sintetizar: vi.fn(async () => new ArrayBuffer(8)),
-  }
-  const almacen = {
-    ponerVoz: vi.fn<Almacen['ponerVoz']>(async () => {}),
-    reservar: vi.fn<Almacen['reservar']>(async () => reserva),
-    subir: vi.fn<Almacen['subir']>(async () => {}),
-    retirar: vi.fn<Almacen['retirar']>(async () => {}),
-    cerrar: vi.fn<Almacen['cerrar']>(async () => existe),
-  }
-  return { eleven, almacen }
-}
-
-describe('repartir y cambiar', () => {
-  const sinVoz = { voz_id: null }
-  it('da una voz distinta a cada uno, nunca a mi personaje', async () => {
-    const { eleven, almacen } = montar()
-    const personajes = [
-      persona('yo', 'mujer', sinVoz),
-      persona('leo', 'hombre', { ...sinVoz, edad: '70' }),
-      persona('raúl', 'hombre', { ...sinVoz, edad: '70' }),
-    ]
-    await repartirVoces(
-      escena({ personajes, lineas: [dice('1', ['leo']), dice('2', ['raúl']), dice('3', ['yo'])] }),
-      eleven, almacen,
-    )
-    expect(almacen.ponerVoz.mock.calls.map(([p, v]) => [p, v.voice_id])).toEqual([
-      ['leo', 'el-mayor'], ['raúl', 'el-mayor-2'],
-    ])
-  })
-  it('no toca las voces ya puestas', async () => {
-    const { eleven, almacen } = montar()
-    await repartirVoces(escena(), eleven, almacen)
-    expect(almacen.ponerVoz).not.toHaveBeenCalled()
-  })
-  it('sin sexo claro o sin personaje elegido, no adivina', async () => {
-    const { eleven, almacen } = montar()
-    const dudoso = escena({ personajes: [persona('ana', 'otro', sinVoz)] })
-    await expect(repartirVoces(dudoso, eleven, almacen)).rejects.toMatchObject({ estado: 409 })
-    await expect(
-      repartirVoces(escena({ miPersonajeId: null }), eleven, almacen),
-    ).rejects.toMatchObject({ estado: 409 })
-    expect(eleven.voces).not.toHaveBeenCalled()
-  })
-  it('cambiar no acepta mi personaje', async () => {
-    const { eleven, almacen } = montar()
-    await expect(cambiarVoz(escena(), 'yo', eleven, almacen)).rejects.toMatchObject({ estado: 409 })
-    await cambiarVoz(escena(), 'ana', eleven, almacen)
-    expect(almacen.ponerVoz.mock.lastCall?.[1].voice_id).toBe('ella-joven')
-  })
-})
-
-describe('generar', () => {
-  it('genera la frase de otro y la guarda', async () => {
-    const { eleven, almacen } = montar()
-    await generarAudio(escena(), '2', 'ana', eleven, almacen)
-    expect(eleven.sintetizar).toHaveBeenCalledExactlyOnceWith('voz-ana', '[calm] Texto 2.')
-    expect(almacen.subir.mock.calls[0]?.[0]).toMatch(/^u\/s\/2-[0-9a-f]{16}\.mp3$/)
-    expect(almacen.cerrar).toHaveBeenCalledExactlyOnceWith('2', expect.any(String), true, 0)
-  })
-  it.each([
-    ['mi frase', '1', 'yo'], ['una compartida conmigo', '4', 'leo'], ['una sin dueño', '6', 'ana'],
-    ['una acotación', '7', 'ana'], ['la de otro con mi voz', '2', 'yo'],
-  ])('nunca genera %s', async (_caso, linea, quien) => {
-    const { eleven, almacen } = montar()
-    await expect(generarAudio(escena(), linea, quien, eleven, almacen)).rejects.toMatchObject({ estado: 409 })
-    expect(almacen.reservar).not.toHaveBeenCalled()
-    expect(eleven.sintetizar).not.toHaveBeenCalled()
-  })
-  it('lo ya generado, lo ocupado y el límite no gastan', async () => {
-    for (const r of ['listo', 'ocupado', 'limite'] as const) {
-      const { eleven, almacen } = montar(r)
-      const fin = generarAudio(escena(), '2', 'ana', eleven, almacen)
-      if (r === 'listo') await fin
-      else await expect(fin).rejects.toThrow(r === 'limite' ? 'límite' : 'generando')
-      expect(eleven.sintetizar).not.toHaveBeenCalled()
-      expect(almacen.reservar.mock.calls[0]?.[3]).toBe(LIMITE_CARACTERES)
+  it('reconoce el sexo por el nombre y no lo inventa', () => {
+    expect(genero('Microsoft Álvaro Online (Natural) - Spanish (Spain)')).toBe('hombre')
+    expect(genero('Mónica')).toBe('mujer')
+    expect(genero('Jorge (mejorada)')).toBe('hombre')
+    expect(genero('Google español')).toBe('hombre')
+    expect(genero('Google español de Estados Unidos', 'es-US')).toBe('mujer')
+    expect(genero('Google español 4 (Natural)')).toBe('mujer')
+    expect(genero('Android Speech Recognition and Synthesis from Google es-es-x-eef-local')).toBe('hombre')
+    for (const n of ['español España', 'Spanish Spain', 'Google español de México', 'Microsoft Zoraida - Spanish (Spain)']) {
+      expect(genero(n)).toBeNull()
     }
   })
-  it('si falla ElevenLabs devuelve los caracteres; si falla guardar, no', async () => {
-    const a = montar()
-    a.eleven.sintetizar.mockRejectedValue(new Error('x'))
-    await expect(generarAudio(escena(), '2', 'ana', a.eleven, a.almacen)).rejects.toThrow()
-    expect(a.almacen.cerrar).toHaveBeenCalledWith('2', expect.any(String), false, '[calm] Texto 2.'.length)
-    const b = montar()
-    b.almacen.subir.mockRejectedValue(new Error('x'))
-    await expect(generarAudio(escena(), '2', 'ana', b.eleven, b.almacen)).rejects.toThrow()
-    expect(b.almacen.cerrar).toHaveBeenCalledWith('2', expect.any(String), false, 0)
+  it('entiende los idiomas de Android y distingue dispositivo de en línea', () => {
+    const [v] = vocesEnEspanol([voz('español España', 'es_ES', true)])
+    expect(describir(v!)).toBe('sin identificar · España · en el dispositivo')
+    expect(describir(vocesEnEspanol(EDGE)[0]!)).toBe('mujer · España · natural · en línea')
+    expect(vocesEnEspanol([voz('x', 'spa_ESP', true)])[0]?.idioma).toBe('es-ES')
+    expect(vocesEnEspanol([voz('Estonian', 'et-EE', true)])).toEqual([])
   })
-  it('si la separata se borró mientras tanto, no deja el archivo', async () => {
-    const { eleven, almacen } = montar('reservado', false)
-    await generarAudio(escena(), '2', 'ana', eleven, almacen)
-    expect(almacen.retirar).toHaveBeenCalledWith(almacen.subir.mock.calls[0]?.[0])
+  it('las robóticas del iPhone van al final', () => {
+    const iphone = [voz('Eddy (español (España))', 'es-ES', true), voz('Juan', 'es-MX', true), voz('Mónica', 'es-ES', true)]
+    expect(nombres(vocesEnEspanol(iphone))).toEqual(['Mónica', 'Juan', 'Eddy (español (España))'])
   })
 })
 
-describe('ElevenLabs', () => {
-  const cliente = (...respuestas: Response[]) => {
-    const pedir = vi.fn<typeof fetch>(async () => respuestas.shift()!)
-    return { pedir, eleven: crearElevenLabs('clave', pedir, async () => {}) }
-  }
-  const fallo = (estado: number, code: string) => Response.json({ detail: { code } }, { status: estado })
-  it('pide el modelo más expresivo, en español', async () => {
-    const { pedir, eleven } = cliente(new Response('mp3'))
-    await eleven.sintetizar('v1', '[sad] Hola')
-    const [url, opciones] = pedir.mock.calls[0]!
-    expect(String(url)).toContain('/v1/text-to-speech/v1?')
-    expect(JSON.parse(String(opciones?.body))).toMatchObject({
-      text: '[sad] Hola', model_id: 'eleven_v4', language_code: 'es',
+describe('reparto', () => {
+  const papel = (id: string, sexo: string, acento: string | null = null) => ({ id, nombre: id, sexo, acento })
+  const voces = vocesEnEspanol(EDGE)
+  const quien = (r: ReturnType<typeof repartirVoces>) =>
+    Object.fromEntries([...r].map(([id, a]) => [id, `${a.voz.nombre} ${a.tono}`]))
+
+  it('según el sexo y una distinta para cada uno', () => {
+    const papeles = [papel('Ana', 'mujer'), papel('Leo', 'hombre'), papel('Raúl', 'hombre'), papel('Eva', 'mujer')]
+    expect(quien(repartirVoces(papeles, voces, {}))).toEqual({
+      Ana: 'Elvira 1', Leo: 'Álvaro 1', Raúl: 'Pablo 1', Eva: 'Ximena 1',
     })
   })
-  it('espera si hay demasiadas a la vez', async () => {
-    const { pedir, eleven } = cliente(fallo(429, 'concurrent_limit_exceeded'), new Response('mp3'))
-    await eleven.sintetizar('v1', 'Hola')
-    expect(pedir).toHaveBeenCalledTimes(2)
+  it('respeta otro acento si la separata lo indica', () => {
+    expect(quien(repartirVoces([papel('Leo', 'hombre', 'mexicano')], voces, {}))).toEqual({ Leo: 'Jorge 1' })
   })
-  it.each([
-    [401, 'invalid_api_key', 'no es válida'],
-    [401, 'missing_permissions', 'permiso'],
-    [402, 'insufficient_credits', 'saldo'],
-    [401, 'quota_exceeded', 'saldo'],
-    [402, 'paid_plan_required', 'plan de pago'],
-    [403, 'subscription_required', 'plan de pago'],
-    [404, 'voice_not_found', 'Cambiar voz'],
-    [503, '', 'no está disponible'],
-  ])('%i %s se explica', async (estado, code, texto) => {
-    const { pedir, eleven } = cliente(fallo(estado, code))
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    await expect(eleven.sintetizar('v1', 'Hola')).rejects.toThrow(texto)
-    expect(pedir).toHaveBeenCalledOnce()
+  it('si no llegan, repite con otro tono', () => {
+    const pocas = vocesEnEspanol(EDGE.slice(2, 3))
+    const r = quien(repartirVoces([papel('A', 'hombre'), papel('B', 'hombre'), papel('C', 'hombre')], pocas, {}))
+    expect(r).toEqual({ A: 'Pablo 1', B: 'Pablo 0.88', C: 'Pablo 1.12' })
   })
-  it('sin clave no llama', async () => {
-    const pedir = vi.fn<typeof fetch>()
-    await expect(crearElevenLabs(undefined, pedir).sintetizar('v', 'x')).rejects.toThrow('Falta la clave')
-    expect(pedir).not.toHaveBeenCalled()
+  it('avisa si falta el sexo, y prefiere una sin identificar', () => {
+    const android = vocesEnEspanol([voz('Mónica', 'es-ES', true), voz('español España', 'es_ES', true)])
+    const r = repartirVoces([papel('Leo', 'hombre'), papel('Ana', 'mujer')], android, {})
+    expect(r.get('Leo')).toMatchObject({ voz: { nombre: 'español España' }, aviso: expect.stringContaining('voz de hombre') })
+    expect(r.get('Ana')?.aviso).toBe('')
+  })
+  it('mi elección manda; si esa voz ya no está, busca otra', () => {
+    const dalia = voces.find((v) => v.nombre === 'Dalia')!
+    const con = (clave: string) => quien(repartirVoces([papel('Ana', 'mujer')], voces, { Ana: { voz: clave, mia: true } }))
+    expect(con(dalia.clave)).toEqual({ Ana: 'Dalia 1' })
+    expect(con('ya-no-existe')).toEqual({ Ana: 'Elvira 1' })
+  })
+  it('mi personaje no tiene voz ni suena, tampoco a la vez que otros', () => {
+    const linea = (id: string, personajes: string[], extra = {}) => ({
+      id, personajes, texto: `Texto ${id}.`, tipo: 'dialogo' as const, acotacion: '(bajito)',
+      ritmo: 'normal' as const, pausa: 'ninguna' as const, ...extra,
+    })
+    const escena = {
+      personajes: [],
+      lineas: [
+        linea('1', ['yo']), linea('2', ['Ana'], { ritmo: 'lento', pausa: 'larga' }),
+        linea('3', ['yo', 'Ana']), linea('4', []), linea('5', ['Ana', 'Leo']),
+        linea('6', [], { tipo: 'acotacion' }),
+      ],
+    }
+    const todos = repartirVoces([papel('yo', 'mujer'), papel('Ana', 'mujer'), papel('Leo', 'hombre')], voces, {})
+    const turnos = prepararTurnos(escena, 'yo', todos, () => 1.3)
+    expect(turnos.map((t) => t.app?.texto ?? null)).toEqual([null, 'Texto 2.', null, null, 'Texto 5.'])
+    expect(turnos[1]!.app).toMatchObject({ pausaMs: 1000, velocidad: 1.3 * 0.92 })
+    expect(JSON.stringify(turnos.map((t) => t.app))).not.toMatch(/bajito|lento|larga/)
+  })
+})
+
+it('parte los textos largos por frases, sin perder ni cambiar nada', () => {
+  const largo =
+    'No pienso volver a esa casa. Lo dije entonces y lo digo ahora, aunque te duela. ¿De verdad ' +
+    'quieres que durmamos ahí? Prefiero el coche, prefiero la playa, prefiero cualquier sitio, el que ' +
+    `tú digas, antes que ese pasillo oscuro y largo que huele a cerrado. ${'palabra '.repeat(30)}fin.`
+  const trozos = trocear(largo)
+  expect(trozos.every((t) => t.length <= 120)).toBe(true)
+  expect(trozos.join(' ')).toBe(largo)
+  expect(trozos[0]).toMatch(/^No pienso .* aunque te duela\. ¿De verdad quieres que durmamos ahí\?$/)
+  expect(trocear('Vale. Me voy.')).toEqual(['Vale. Me voy.'])
+})
+
+describe('locutor', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+  const pasa = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  const dicho = (texto: string): Dicho => ({ texto, voz: `${EDGE[0]!.name}|es-ES`, velocidad: 1.1, tono: 0.88, pausaMs: 0 })
+  function decir(texto: string, actuar?: Parameters<typeof instalarVoces>[1]) {
+    const nav = instalarVoces(EDGE, actuar)
+    const locutor = new Locutor()
+    let fin: unknown = 'sigue'
+    void locutor.reproducir(dicho(texto)).then((r) => (fin = r), () => (fin = 'error'))
+    return { nav, locutor, fin: () => fin }
+  }
+
+  it('dice la frase con su voz, velocidad y tono', async () => {
+    const d = decir('Hola.')
+    await pasa(100)
+    expect(d.fin()).toBe(true)
+    expect(d.nav.frases()[0]).toMatchObject({ text: 'Hola.', voice: EDGE[0], lang: 'es-ES', rate: 1.1, pitch: 0.88 })
+  })
+  it('si no llega el aviso de fin pero la voz ha callado, sigue', async () => {
+    const d = decir('Hola.', (f, s) => {
+      f.onstart?.()
+      setTimeout(() => (s.speaking = false), 800)
+    })
+    await pasa(700)
+    expect(d.fin()).toBe('sigue')
+    await pasa(1800)
+    expect(d.fin()).toBe(true)
+  })
+  it('si dice que habla para siempre, corta al tiempo máximo', async () => {
+    const d = decir('Hola, buenas tardes.', (f) => f.onstart?.())
+    await pasa(4000)
+    expect(d.fin()).toBe('sigue')
+    await pasa(4000)
+    expect(d.fin()).toBe(true)
+    expect(d.nav.synth.speaking).toBe(false) // callada antes de abrir el micro
+  })
+  it('no corta una voz muy lenta que sigue sonando', async () => {
+    const d = decir('Hola.', (f, s) => {
+      f.onstart?.()
+      const palabras = setInterval(() => f.onboundary?.(), 2000)
+      setTimeout(() => {
+        clearInterval(palabras)
+        s.speaking = false
+        f.onend?.()
+      }, 40_000)
+    })
+    await pasa(39_000)
+    expect(d.fin()).toBe('sigue')
+    await pasa(2000)
+    expect(d.fin()).toBe(true)
+  })
+  it('espera a una voz en línea que tarda en arrancar', async () => {
+    const d = decir('Hola.', (f, s) => {
+      setTimeout(() => f.onstart?.(), 6000)
+      setTimeout(() => {
+        s.speaking = false
+        f.onend?.()
+      }, 7000)
+    })
+    await pasa(6500)
+    expect(d.fin()).toBe('sigue')
+    await pasa(1000)
+    expect(d.fin()).toBe(true)
+    expect(d.nav.dichas()).toHaveLength(1)
+  })
+  it('si se pierde la primera vez, lo repite; si no, avisa', async () => {
+    let veces = 0
+    const d = decir('Hola.', (f, s) => {
+      s.speaking = false
+      if (++veces === 2) setTimeout(() => f.onend?.(), 10)
+    })
+    await pasa(3000)
+    expect(d.fin()).toBe(true)
+    const mudo = decir('Hola.', (_f, s) => void (s.speaking = false))
+    await pasa(4000)
+    expect(mudo.fin()).toBe('error')
+  })
+  it('un texto largo suena por trozos y detener lo corta', async () => {
+    const d = decir('Esta frase es una de tantas. '.repeat(12))
+    await pasa(1000)
+    expect(d.nav.dichas().length).toBe(3)
+    expect(d.fin()).toBe(true)
+    const otro = decir('Esta frase es una de tantas. '.repeat(12), (f) => f.onstart?.())
+    await pasa(100)
+    otro.locutor.detener()
+    await pasa(60_000)
+    expect(otro.fin()).toBe(false)
+    expect(otro.nav.dichas()).toHaveLength(1)
+  })
+})
+
+describe('carga de voces', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+  it('avisa cuando llegan, aunque sea por partes o sin evento', () => {
+    const nav = instalarVoces([])
+    const avisos: number[] = []
+    const parar = vigilarVoces((v) => avisos.push(v.length))
+    vi.advanceTimersByTime(1000)
+    expect(avisos).toEqual([])
+    nav.llegan(EDGE.slice(0, 3))
+    nav.llegan(EDGE)
+    parar()
+    nav.llegan(EDGE)
+    expect(avisos.filter((n, i) => n !== avisos[i - 1])).toEqual([3, 8])
+  })
+  it('si no llegan en 5 s, dice que no hay', () => {
+    instalarVoces([])
+    const avisar = vi.fn()
+    vigilarVoces(avisar)
+    vi.advanceTimersByTime(6000)
+    expect(avisar).toHaveBeenCalledExactlyOnceWith([])
   })
 })

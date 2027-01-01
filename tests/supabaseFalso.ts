@@ -11,7 +11,6 @@ type Fallo = 'antes' | 'despues'
 export function crearSupabaseFalso() {
   const fichas = new Map<string, Separata>()
   const archivos = new Map<string, File>()
-  const audios = new Map<string, File>()
   const fallos: Partial<Record<Operacion, Fallo>> = {}
   let retirarNoHaceNada = false
 
@@ -35,15 +34,15 @@ export function crearSupabaseFalso() {
       }),
     }),
     storage: {
-      from: (bucket: string) => ({
+      from: () => ({
         upload: (ruta: string, archivo: File) =>
           ejecutar('subir', () => void archivos.set(ruta, archivo)),
         remove: (rutas: string[]) =>
           ejecutar('retirar', () =>
-            retirarNoHaceNada ? [] : rutas.filter((r) => (bucket === 'audios' ? audios : archivos).delete(r)).map((name) => ({ name })),
+            retirarNoHaceNada ? [] : rutas.filter((r) => archivos.delete(r)).map((name) => ({ name })),
           ),
         list: async (carpeta: string) => ({
-          data: [...(bucket === 'audios' ? audios : archivos).keys()]
+          data: [...archivos.keys()]
             .filter((r) => r.startsWith(`${carpeta}/`))
             .map((r) => ({ name: r.slice(carpeta.length + 1) })),
           error: null,
@@ -56,7 +55,6 @@ export function crearSupabaseFalso() {
     supabase,
     fichas,
     archivos,
-    audios,
     fallos,
     retirarSinEfecto: () => void (retirarNoHaceNada = true),
     arreglar: () => {

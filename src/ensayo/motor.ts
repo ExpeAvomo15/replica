@@ -1,12 +1,12 @@
-import type { Locutor, Sonido } from './locutor'
+import type { Dicho, Locutor } from './locutor'
 import type { Micro } from './micro'
 import { DetectorTurno } from './turno'
 
 export interface Turno {
   lineaId: string
   texto: string
-  /** Lo que suena si la dice la app; null si me toca a mí. */
-  app: Sonido[] | null
+  /** Lo que dice la app; null si me toca a mí. */
+  app: Dicho | null
 }
 export type Fase = 'app' | 'yo' | 'pausa' | 'fin'
 export interface Situacion {
@@ -19,9 +19,10 @@ const ENTRE_REPLICAS_MS = 450
 /** "..." en boca de otro: un silencio, no un salto. */
 const SILENCIO_MS = 900
 /** Lo que tarda en apagarse el eco de la réplica. */
-const ECO_MS = 150
+const ECO_MS = 250
 const MUESTRA_MS = 50
 
+const sePronuncia = (texto: string) => /[\p{L}\p{N}]/u.test(texto)
 const dormir = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 /** Lleva la escena de principio a fin. Cada orden nueva deja sin efecto la anterior. */
@@ -59,13 +60,13 @@ export class Motor {
       if (!turno) return this.contar('fin')
       if (turno.app) {
         this.contar('app')
-        if (seguida) await dormir(ENTRE_REPLICAS_MS)
+        await dormir(Math.max(seguida ? ENTRE_REPLICAS_MS : 0, turno.app.pausaMs))
         if (!vigente()) return
         try {
-          if (turno.app.length) await this.locutor.reproducir(turno.app)
+          if (sePronuncia(turno.app.texto)) await this.locutor.reproducir(turno.app)
           else await dormir(SILENCIO_MS)
         } catch {
-          if (vigente()) this.pausar('No se ha podido reproducir la réplica. Toca Seguir.')
+          if (vigente()) this.pausar('No se ha podido decir la réplica. Toca Seguir o cambia la voz.')
           return
         }
         if (!vigente()) return
@@ -84,7 +85,7 @@ export class Motor {
     const { micro } = this
     await dormir(ECO_MS)
     if (!vigente()) return
-    if (micro && !/[\p{L}\p{N}]/u.test(texto)) return dormir(SILENCIO_MS) // "...": solo callar
+    if (micro && !sePronuncia(texto)) return dormir(SILENCIO_MS) // "...": solo callar
     micro?.escuchar(true)
     this.detector.empezar(texto)
     let antes = performance.now()

@@ -164,7 +164,7 @@ export function Principal({ userId }: { userId: string }) {
           ocupado={borrado.ocupado}
           alCerrar={() => setBorrando(false)}
         >
-          <p>Se borran la escena actual, su PDF y sus audios. No se puede deshacer.</p>
+          <p>Se borran la escena actual y su PDF. No se puede deshacer.</p>
           {borrado.error && <p className="error" role="alert">{borrado.error}</p>}
           <div className="acciones">
             <button

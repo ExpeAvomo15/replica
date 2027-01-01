@@ -7,7 +7,7 @@ import { crearLlamada } from '../supabase/functions/analizar-separata/claude.ts'
 import type { Documento, RespuestaClaude } from '../supabase/functions/analizar-separata/claude.ts'
 import type { Escena } from '../supabase/functions/analizar-separata/esquema.ts'
 import { crearBuscador } from '../supabase/functions/analizar-separata/literal.ts'
-import { autorizar, leerPeticion } from '../supabase/functions/_compartido/peticion.ts'
+import { autorizar, leerPeticion } from '../supabase/functions/analizar-separata/peticion.ts'
 import { quitarMarcas, validarEscena } from '../supabase/functions/analizar-separata/validar.ts'
 import { ANA, ID, LEO } from './escena'
 
@@ -22,7 +22,7 @@ function respuestaIdeal(e = ESCENAS[0]!): Escena {
     resumen: 'Resumen.',
     personajes: nombres.map(persona),
     lineas: e.replicas.map(([quien, texto, acotacion]) => ({
-      tipo: 'dialogo', personajes: quien.map((q) => nombres.indexOf(q)), texto, acotacion, direccion: null,
+      tipo: 'dialogo', personajes: quien.map((q) => nombres.indexOf(q)), texto, acotacion, ritmo: 'normal', pausa: 'ninguna',
     })),
   }
 }
@@ -75,9 +75,9 @@ describe('validación', () => {
         resumen: '',
         personajes: [persona('CARLOS'), persona('EVA'), persona('Carlos (V.O.)')],
         lineas: [
-          { tipo: 'dialogo', personajes: [2, 0], texto: 'Hola', acotacion: null, direccion: '[Nervous], slowly; 3 veces' },
-          { tipo: 'dialogo', personajes: [1], texto: 'Adiós', acotacion: null, direccion: null },
-          { tipo: 'acotacion', personajes: [1], texto: 'Sale.', acotacion: '(x)', direccion: 'sad' },
+          { tipo: 'dialogo', personajes: [2, 0], texto: 'Hola', acotacion: null, ritmo: 'lento', pausa: 'larga' },
+          { tipo: 'dialogo', personajes: [1], texto: 'Adiós', acotacion: null, ritmo: 'normal', pausa: 'ninguna' },
+          { tipo: 'acotacion', personajes: [1], texto: 'Sale.', acotacion: '(x)', ritmo: 'rapido', pausa: 'corta' },
         ],
       },
       null,
@@ -85,7 +85,9 @@ describe('validación', () => {
     expect(escena.personajes.map((p) => p.nombre)).toEqual(['CARLOS', 'EVA'])
     expect(escena.lineas.map((l) => l.personajes)).toEqual([[0], [1], []])
     expect(escena.lineas[2]!.acotacion).toBeNull()
-    expect(escena.lineas.map((l) => l.direccion)).toEqual(['Nervous, slowly', null, null])
+    expect(escena.lineas.map((l) => [l.ritmo, l.pausa])).toEqual([
+      ['lento', 'larga'], ['normal', 'ninguna'], ['normal', 'ninguna'],
+    ])
   })
 
   it('rechaza lo que no cumple el esquema', () => {

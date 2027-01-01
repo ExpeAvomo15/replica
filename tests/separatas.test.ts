@@ -16,11 +16,9 @@ import type { Original } from '../src/datos/separatas'
 
 const RUTA = `${ANA}/${ID}/original.pdf`
 const conPdf = (): Original => ({ tipo: 'pdf', archivo: pdfDePrueba() })
-const AUDIO = `${ANA}/${ID}/linea-abc.mp3`
 const nada = () => {
   expect(falso.fichas.size).toBe(0)
   expect(falso.archivos.size).toBe(0)
-  expect(falso.audios.size).toBe(0)
 }
 
 beforeEach(() => {
@@ -99,10 +97,9 @@ describe('borrar', () => {
   beforeEach(() => {
     falso.fichas.set(ID, ficha)
     falso.archivos.set(RUTA, pdfDePrueba())
-    falso.audios.set(AUDIO, pdfDePrueba())
   })
 
-  it('borra archivo, audios y ficha', async () => {
+  it('borra archivo y ficha', async () => {
     await borrarSeparata(ficha)
     nada()
   })
@@ -115,8 +112,6 @@ describe('borrar', () => {
 
   it('detecta un borrado que no borra nada', async () => {
     falso.retirarSinEfecto()
-    await expect(borrarSeparata(ficha)).rejects.toThrow('No se han podido borrar los audios')
-    falso.audios.clear()
     await expect(borrarSeparata(ficha)).rejects.toThrow('No se ha podido borrar el archivo')
     expect(falso.fichas.has(ID)).toBe(true)
   })

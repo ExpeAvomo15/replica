@@ -13,7 +13,7 @@ const RESULTADO = {
   personajes: [persona('NEREA'), persona('BRUNO')],
   lineas: [
     { tipo: 'encabezado', personajes: [], texto: 'INT. FARO', acotacion: null },
-    { tipo: 'dialogo', personajes: [0], texto: '¿Oyes eso?', acotacion: '(susurrando)', direccion: 'whispers' },
+    { tipo: 'dialogo', personajes: [0], texto: '¿Oyes eso?', acotacion: '(susurrando)', ritmo: 'lento', pausa: 'corta' },
     { tipo: 'dialogo', personajes: [0, 1], texto: '¡Corre!', acotacion: null },
   ],
 }
@@ -110,7 +110,7 @@ it('al volver a analizar mantiene mi personaje si sigue con el mismo nombre', as
   expect((await estado())?.mi_personaje_id).toBeNull()
 })
 
-it('añade y corrige líneas sin perder la dirección', async () => {
+it('añade y corrige líneas sin perder el ritmo', async () => {
   await guardar(await reservar())
   const poner = (linea: unknown, tras: unknown, tipo: string, texto: string, quien: unknown[]) =>
     como(ANA, 'select public.guardar_linea($1, $2, $3, $4, $5, null, $6)', [
@@ -127,7 +127,7 @@ it('añade y corrige líneas sin perder la dirección', async () => {
   await poner(await idLinea('Nueva'), null, 'dialogo', 'Corregida', [])
   expect(await valor(ANA, deNadie, [await idLinea('Corregida')])).toBe(0)
   await poner(await idLinea('¿Oyes eso?'), null, 'dialogo', '¿Lo oyes?', [bruno])
-  expect(await valor(ANA, `select direccion from public.lineas where texto = '¿Lo oyes?'`)).toBe('whispers')
+  expect(await valor(ANA, `select ritmo || ' ' || pausa from public.lineas where texto = '¿Lo oyes?'`)).toBe('lento corta')
 })
 
 it('no se puede editar mientras se analiza', async () => {

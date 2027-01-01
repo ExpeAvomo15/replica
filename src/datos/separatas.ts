@@ -1,4 +1,3 @@
-import { BUCKET_AUDIOS } from '../../supabase/functions/_compartido/audio.ts'
 import { supabase } from '../lib/cliente'
 import { ErrorVisible } from '../lib/errores'
 import { anotarPendiente, pendientesDe, tacharPendiente } from './pendientes'
@@ -113,23 +112,10 @@ async function borrarArchivo(ruta: string): Promise<void> {
   }
 }
 
-async function borrarAudios(carpeta: string): Promise<void> {
-  const bucket = supabase.storage.from(BUCKET_AUDIOS)
-  for (;;) {
-    const lista = await bucket.list(carpeta, { limit: 500 })
-    if (lista.error) throw lista.error
-    if (lista.data.length === 0) return
-    const { data, error } = await bucket.remove(lista.data.map((a) => `${carpeta}/${a.name}`))
-    if (error) throw error
-    if (data.length === 0) throw new ErrorVisible('No se han podido borrar los audios.')
-  }
-}
-
-/** Primero los archivos y después la ficha: si algo falla, se puede reintentar. */
+/** Primero el archivo y después la ficha: si algo falla, se puede reintentar. */
 export async function borrarSeparata(
-  separata: Pick<Separata, 'id' | 'user_id' | 'ruta_archivo'>,
+  separata: Pick<Separata, 'id' | 'ruta_archivo'>,
 ): Promise<void> {
-  await borrarAudios(`${separata.user_id}/${separata.id}`)
   if (separata.ruta_archivo) await borrarArchivo(separata.ruta_archivo)
   const { error } = await supabase.from('separatas').delete().eq('id', separata.id)
   if (error) throw error

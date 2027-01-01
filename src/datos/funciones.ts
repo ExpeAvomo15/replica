@@ -6,7 +6,7 @@ import { ErrorVisible } from '../lib/errores'
 const MARGEN_SESION_S = 5 * 60
 
 export async function llamarFuncion(
-  nombre: 'analizar-separata' | 'voces',
+  nombre: 'analizar-separata',
   cuerpo: Record<string, unknown>,
   siFalla: string,
 ): Promise<void> {

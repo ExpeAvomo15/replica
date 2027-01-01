@@ -19,7 +19,7 @@ export async function obtenerEscena(separataId: string): Promise<Escena> {
     supabase.from('personajes').select('*').eq('separata_id', separataId).order('orden'),
     supabase
       .from('lineas')
-      .select('id, tipo, texto, acotacion, direccion')
+      .select('id, tipo, texto, acotacion, ritmo, pausa')
       .eq('separata_id', separataId)
       .order('orden'),
     supabase
@@ -49,6 +49,11 @@ export async function elegirPersonaje(
     .from('separatas')
     .update({ mi_personaje_id: personajeId })
     .eq('id', separataId)
+  if (error) throw error
+}
+
+export async function guardarSexo(personajeId: string, sexo: 'mujer' | 'hombre'): Promise<void> {
+  const { error } = await supabase.from('personajes').update({ sexo }).eq('id', personajeId)
   if (error) throw error
 }
 

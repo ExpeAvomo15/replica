@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { beforeAll, beforeEach, expect, it } from 'vitest'
 import { ANA, ESCENA, ID, LEO } from './escena'
 import { crearBaseDeDatos } from './postgres'
@@ -99,4 +100,25 @@ it('actualizada_en cambia sola y el bucket queda privado y limitado', async () =
   expect(bucket.rows).toEqual([
     { public: false, file_size_limit: 10485760, allowed_mime_types: ['application/pdf'] },
   ])
+})
+
+it('no queda nada de los audios generados', async () => {
+  const quedan = await db.query(`
+    select tablename as nombre from pg_tables where schemaname = 'public' and tablename = 'audios'
+    union all select policyname from pg_policies where policyname like '%audios%'
+    union all select proname from pg_proc where proname in ('reservar_audio', 'cerrar_audio')
+    union all select column_name from information_schema.columns
+      where table_schema = 'public' and column_name in ('direccion', 'voz_id', 'voz_nombre', 'velocidad')`)
+  expect(quedan.rows).toEqual([])
+  await expect(
+    como(ANA, `insert into storage.objects (bucket_id, name) values ('audios', $1)`, [`${ANA}/x.mp3`]),
+  ).rejects.toThrow('row-level security')
+})
+
+it('la retirada se para si hay algún audio guardado', async () => {
+  const sql = readFileSync('supabase/migrations/20270104100000_voces_del_navegador.sql', 'utf8')
+  const guarda = sql.slice(sql.indexOf('do $$'), sql.indexOf('drop function'))
+  await db.exec(`begin; create table public.audios (id int); insert into public.audios values (1)`)
+  await expect(db.exec(guarda)).rejects.toThrow('audios_no_vacio')
+  await db.exec('rollback')
 })
