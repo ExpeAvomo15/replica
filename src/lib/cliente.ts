@@ -9,6 +9,6 @@ if (!url || !clave) {
 }
 
 export const supabase = createClient<BaseDeDatos>(url, clave, {
-  // El hash de la URL es de HashRouter: Supabase no debe interpretarlo.
+  // No se entra por enlaces: la dirección nunca trae una sesión.
   auth: { detectSessionInUrl: false },
 })

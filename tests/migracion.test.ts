@@ -93,7 +93,9 @@ it('actualizada_en cambia sola y el bucket queda privado y limitado', async () =
   await db.exec(`update public.separatas set actualizada_en = '2000-01-01'`)
   const { rows } = await como(ANA, `select actualizada_en > '2020-01-01' as al_dia from public.separatas`)
   expect(rows).toEqual([{ al_dia: true }])
-  const bucket = await db.query('select public, file_size_limit, allowed_mime_types from storage.buckets')
+  const bucket = await db.query(
+    `select public, file_size_limit, allowed_mime_types from storage.buckets where id = 'separatas'`,
+  )
   expect(bucket.rows).toEqual([
     { public: false, file_size_limit: 10485760, allowed_mime_types: ['application/pdf'] },
   ])

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ESCENA, ID, pdfDePrueba, separata } from './escena'
 
@@ -18,49 +17,83 @@ vi.mock('../src/lib/cliente', () => ({
   },
 }))
 vi.mock('../src/datos/separatas', () => ({
-  SEGUNDOS_URL: 600,
-  listarSeparatas: vi.fn(),
-  obtenerSeparata: vi.fn(),
+  obtenerActual: vi.fn(),
   guardarSeparata: vi.fn(),
   borrarSeparata: vi.fn(),
-  limpiarPendientes: vi.fn(async () => {}),
-  firmarUrl: vi.fn(),
+  limpiarPendientes: vi.fn(),
 }))
-
 vi.mock('../src/datos/escena', () => ({
-  liberarAtascados: vi.fn(async () => {}),
+  liberarAtascados: vi.fn(),
   obtenerEscena: vi.fn(),
   pedirAnalisis: vi.fn(),
   elegirPersonaje: vi.fn(),
-  guardarPersonaje: vi.fn(),
-  unirPersonajes: vi.fn(),
-  guardarLinea: vi.fn(),
-  moverLinea: vi.fn(),
-  borrarLinea: vi.fn(),
+  corregirLinea: vi.fn(),
 }))
+vi.mock('../src/datos/voces', async (original) => ({
+  ...(await original<typeof import('../src/datos/voces')>()),
+  audiosListos: vi.fn(),
+  repartirVoces: vi.fn(),
+  cambiarVoz: vi.fn(),
+  generarAudio: vi.fn(),
+  urlDeAudio: vi.fn(),
+  guardarVelocidad: vi.fn(),
+  guardarSexo: vi.fn(),
+}))
+vi.mock('../src/ensayo/micro', () => ({ Micro: { abrir: vi.fn() } }))
 
 import { App } from '../src/App'
 import * as escena from '../src/datos/escena'
 import * as datos from '../src/datos/separatas'
+import type { Personaje, Separata } from '../src/datos/tipos'
+import * as voces from '../src/datos/voces'
+import { Micro } from '../src/ensayo/micro'
 
-const abrir = (ruta: string) =>
-  render(
-    <MemoryRouter initialEntries={[ruta]}>
-      <App />
-    </MemoryRouter>,
-  )
+const personaje = (id: string, nombre: string, cambios: Partial<Personaje> = {}): Personaje => ({
+  id, nombre, orden: 1, user_id: 'yo', separata_id: ID, sexo: 'mujer', edad: null, caracter: null,
+  relacion: null, acento: null, voz_id: `voz-${id}`, voz_nombre: `Voz de ${id}`, velocidad: 1, ...cambios,
+})
+const linea = (id: string, texto: string, personajes: string[], acotacion: string | null = null) => ({
+  id, texto, personajes, acotacion, direccion: 'whispers', tipo: 'dialogo' as const,
+})
+const ESCENA_LISTA = {
+  personajes: [personaje('n', 'NEREA'), personaje('b', 'BRUNO'), personaje('l', 'LOLA')],
+  lineas: [
+    { ...linea('1', 'INT. FARO', []), tipo: 'encabezado' as const },
+    linea('2', '¿Oyes eso?', ['n'], '(susurrando)'),
+    linea('3', 'No.', ['b']),
+    linea('4', '¡Corre!', ['n', 'b']),
+    linea('5', 'Esperadme.', ['l']),
+  ],
+}
+const lista = (cambios: Partial<Separata> = {}, e = ESCENA_LISTA) => {
+  vi.mocked(datos.obtenerActual).mockResolvedValue(separata({ estado: 'lista', ...cambios }))
+  vi.mocked(escena.obtenerEscena).mockResolvedValue(e)
+}
+const boton = (name: string | RegExp) => screen.findByRole('button', { name })
 
+const sonidos: string[] = []
 beforeEach(() => {
+  for (const f of [...Object.values(datos), ...Object.values(escena), ...Object.values(voces)]) {
+    if (vi.isMockFunction(f)) f.mockReset().mockResolvedValue(undefined)
+  }
+  vi.mocked(Micro.abrir).mockReset().mockResolvedValue(null)
   auth.sesion = { user: { id: 'yo' } }
-  vi.mocked(datos.limpiarPendientes).mockResolvedValue()
-  vi.mocked(escena.liberarAtascados).mockResolvedValue()
-  vi.mocked(escena.obtenerEscena).mockResolvedValue({ personajes: [], lineas: [] })
-  // jsdom no implementa los diálogos modales.
+  vi.mocked(voces.audiosListos).mockResolvedValue(new Set())
+  vi.mocked(voces.urlDeAudio).mockImplementation(async (ruta) => `blob:${ruta}`)
+  sonidos.length = 0
+  // jsdom no implementa ni los diálogos modales ni el audio.
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true
   }
   HTMLDialogElement.prototype.close = function () {
     this.open = false
+  }
+  HTMLMediaElement.prototype.pause = () => {}
+  HTMLMediaElement.prototype.play = async function () {
+    if (this.src.startsWith('blob:')) {
+      sonidos.push(this.src)
+      setTimeout(() => this.onended?.(new Event('ended')), 5)
+    }
   }
 })
 afterEach(() => {
@@ -68,276 +101,175 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it.each(['/', '/nueva', `/separata/${ID}`])('sin sesión, %s enseña el login', (ruta) => {
+it('sin sesión enseña el login y no pide datos', () => {
   auth.sesion = null
-  abrir(ruta)
+  render(<App />)
   expect(screen.getByRole('button', { name: 'Entrar' })).toBeDefined()
-  expect(datos.listarSeparatas).not.toHaveBeenCalled()
-  expect(datos.obtenerSeparata).not.toHaveBeenCalled()
+  expect(datos.obtenerActual).not.toHaveBeenCalled()
 })
 
-it('lista vacía', async () => {
-  vi.mocked(datos.listarSeparatas).mockResolvedValue([])
-  abrir('/')
-  expect(await screen.findByText('Aún no hay nada que ensayar.')).toBeDefined()
-})
-
-it('ordena, marca las vencidas y borra solo tras confirmar', async () => {
-  vi.mocked(datos.listarSeparatas).mockResolvedValue([
-    separata({ id: '1', titulo: 'Antigua', fecha_limite: '2001-01-01' }),
-    separata({ id: '2', titulo: 'Sin prisa' }),
-    separata({ id: '3', titulo: 'Próxima', fecha_limite: '2999-01-01' }),
-  ])
-  vi.mocked(datos.borrarSeparata).mockResolvedValue()
-  abrir('/')
-  const filas = await screen.findAllByRole('listitem')
-  expect(filas.map((f) => within(f).getByRole('link').querySelector('.titulo')?.textContent)).toEqual([
-    'Próxima',
-    'Sin prisa',
-    'Antigua',
-  ])
-  expect(screen.getAllByText('Vencida')).toHaveLength(1)
-  expect(within(filas[2]!).getByText('Vencida')).toBeDefined()
-
-  await userEvent.click(screen.getByRole('button', { name: 'Borrar Antigua' }))
-  expect(datos.borrarSeparata).not.toHaveBeenCalled()
-  await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Borrar' }))
-  await waitFor(() => expect(screen.queryByText('Antigua')).toBeNull())
-  expect(datos.borrarSeparata).toHaveBeenCalledOnce()
-})
-
-it('si falla al guardar, conserva todo y reintenta con el mismo id', async () => {
-  vi.mocked(datos.guardarSeparata)
-    .mockRejectedValueOnce({ message: 'Failed to fetch' })
-    .mockResolvedValueOnce()
-  vi.mocked(datos.obtenerSeparata).mockResolvedValue(separata())
-  abrir('/nueva')
-  await userEvent.upload(screen.getByLabelText('PDF de la separata'), pdfDePrueba())
-  await waitFor(() =>
-    expect((screen.getByLabelText('Título') as HTMLInputElement).value).toBe('el faro'),
-  )
-  await userEvent.type(screen.getByLabelText('Proyecto (opcional)'), 'Corto')
-  await userEvent.click(screen.getByRole('button', { name: 'Guardar separata' }))
-
-  expect((await screen.findByRole('alert')).textContent).toContain('Tus datos siguen aquí')
-  expect(screen.getByText('el_faro.pdf')).toBeDefined()
-  await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
-  await waitFor(() => expect(datos.guardarSeparata).toHaveBeenCalledTimes(2))
-  const [primera, segunda] = vi.mocked(datos.guardarSeparata).mock.calls
-  expect(segunda).toEqual(primera)
-})
-
-it('el detalle sin analizar enseña el texto y el botón Analizar', async () => {
-  vi.mocked(datos.obtenerSeparata).mockResolvedValue(separata())
-  abrir(`/separata/${ID}`)
-  await screen.findByText('El faro')
-  expect(document.querySelector('.escena')?.textContent).toBe(ESCENA)
-  expect(screen.getByRole('button', { name: 'Analizar' })).toBeDefined()
-})
-
-describe('análisis', () => {
-  const personaje = (id: string, nombre: string, orden: number) => ({
-    id, nombre, orden, user_id: 'yo', separata_id: ID, sexo: 'mujer' as const,
-    edad: 'unos 30', caracter: 'Directa.', relacion: null, acento: null,
-  })
-  const ESCENA_LISTA = {
-    personajes: [personaje('n', 'NEREA', 1), personaje('b', 'BRUNO', 2)],
-    lineas: [
-      { id: '1', tipo: 'encabezado' as const, texto: 'INT. FARO', acotacion: null, personajes: [] },
-      { id: '2', tipo: 'dialogo' as const, texto: '¿Oyes eso?', acotacion: '(susurrando)', personajes: ['n'] },
-      { id: '3', tipo: 'dialogo' as const, texto: 'No.', acotacion: null, personajes: ['b'] },
-      { id: '4', tipo: 'dialogo' as const, texto: '¡Corre!', acotacion: null, personajes: ['n', 'b'] },
-    ],
-  }
-  const lista = (cambios = {}) => {
-    vi.mocked(datos.obtenerSeparata).mockResolvedValue(
-      separata({ estado: 'lista', resumen: 'Un faro.', ...cambios }),
-    )
-    vi.mocked(escena.obtenerEscena).mockResolvedValue(ESCENA_LISTA)
-  }
-
-  it('pide el análisis y enseña el progreso', async () => {
-    vi.mocked(datos.obtenerSeparata)
-      .mockResolvedValueOnce(separata())
+describe('subir', () => {
+  it('guarda, analiza y enseña el progreso con un solo botón', async () => {
+    vi.mocked(datos.obtenerActual)
+      .mockResolvedValueOnce(null)
       .mockResolvedValue(separata({ estado: 'procesando' }))
-    vi.mocked(escena.pedirAnalisis).mockResolvedValue()
-    abrir(`/separata/${ID}`)
-    await userEvent.click(await screen.findByRole('button', { name: 'Analizar' }))
-    expect(await screen.findByText('Claude está leyendo la separata…')).toBeDefined()
-    expect(escena.pedirAnalisis).toHaveBeenCalledExactlyOnceWith(ID)
-    expect(screen.queryByRole('button', { name: 'Analizar' })).toBeNull()
+    render(<App />)
+    await userEvent.click(await screen.findByLabelText('Pegar texto'))
+    fireEvent.change(screen.getByLabelText('Texto de la escena'), { target: { value: ESCENA } })
+    await userEvent.click(await boton('Preparar escena'))
+    expect(await screen.findByText('Preparando la escena…')).toBeDefined()
+    const [usuario, id, original] = vi.mocked(datos.guardarSeparata).mock.calls[0]!
+    expect([usuario, original]).toEqual(['yo', { tipo: 'texto', texto: ESCENA }])
+    expect(escena.pedirAnalisis).toHaveBeenCalledExactlyOnceWith(id)
+  })
+
+  it('si falla al guardar, conserva el PDF y reintenta con el mismo id', async () => {
+    vi.mocked(datos.obtenerActual).mockResolvedValue(null)
+    vi.mocked(datos.guardarSeparata).mockRejectedValueOnce({ message: 'Failed to fetch' })
+    render(<App />)
+    await userEvent.upload(await screen.findByLabelText('PDF de la separata'), pdfDePrueba())
+    await userEvent.click(await boton('Preparar escena'))
+    expect((await screen.findByRole('alert')).textContent).toContain('conexión')
+    expect(escena.pedirAnalisis).not.toHaveBeenCalled()
+    await userEvent.click(await boton('Preparar escena'))
+    await waitFor(() => expect(datos.guardarSeparata).toHaveBeenCalledTimes(2))
+    const [primera, segunda] = vi.mocked(datos.guardarSeparata).mock.calls
+    expect(segunda).toEqual(primera)
   })
 
   it('relanza una sola vez el segundo intento si lo ha visto empezar', async () => {
     vi.useFakeTimers()
-    const error = separata({ estado: 'error', mensaje_error: 'Fallo', analisis_reintentar: true })
-    vi.mocked(datos.obtenerSeparata)
+    vi.mocked(datos.obtenerActual)
       .mockResolvedValueOnce(separata({ estado: 'procesando' }))
-      .mockResolvedValue(error)
-    vi.mocked(escena.pedirAnalisis).mockResolvedValue()
-    abrir(`/separata/${ID}`)
+      .mockResolvedValue(
+        separata({ estado: 'error', mensaje_error: 'Fallo', analisis_reintentar: true }),
+      )
+    render(<App />)
     for (let i = 0; i < 7; i++) await act(() => vi.advanceTimersByTimeAsync(3000))
     expect(escena.pedirAnalisis).toHaveBeenCalledExactlyOnceWith(ID, true)
   })
 
   it('al abrir un error antiguo no gasta nada: espera al botón', async () => {
-    vi.mocked(datos.obtenerSeparata).mockResolvedValue(
+    vi.mocked(datos.obtenerActual).mockResolvedValue(
       separata({ estado: 'error', mensaje_error: 'Fallo antiguo', analisis_reintentar: true }),
     )
-    abrir(`/separata/${ID}`)
+    render(<App />)
     expect(await screen.findByText('Fallo antiguo')).toBeDefined()
     expect(screen.getByRole('button', { name: 'Reintentar' })).toBeDefined()
     expect(escena.pedirAnalisis).not.toHaveBeenCalled()
   })
+})
 
-  it('elijo personaje en las tarjetas', async () => {
-    lista()
-    vi.mocked(escena.elegirPersonaje).mockResolvedValue()
-    abrir(`/separata/${ID}`)
-    const tarjeta = await screen.findByRole('button', { name: /^NEREA.*2 réplicas/ })
-    await userEvent.click(tarjeta)
-    expect(escena.elegirPersonaje).toHaveBeenCalledWith(ID, 'n')
+it('pregunta quién soy y no enseña nada más', async () => {
+  lista()
+  render(<App />)
+  await userEvent.click(await boton(/^NEREA.*2 réplicas/))
+  expect(escena.elegirPersonaje).toHaveBeenCalledWith(ID, 'n')
+  expect(voces.repartirVoces).not.toHaveBeenCalled()
+  expect(screen.queryByText('Escena')).toBeNull()
+})
+
+it('resalta mis frases, también las compartidas', async () => {
+  lista({ mi_personaje_id: 'b' })
+  render(<App />)
+  await screen.findByText('Eres BRUNO')
+  const mias = [...document.querySelectorAll('.linea.mia .texto')].map((e) => e.textContent)
+  expect(mias).toEqual(['No.', '¡Corre!'])
+})
+
+it('tocar una frase permite corregirla y cambiar quién la dice', async () => {
+  lista({ mi_personaje_id: 'b' })
+  render(<App />)
+  await userEvent.click(await boton(/Esperadme/))
+  const dialogo = within(screen.getByRole('dialog'))
+  await userEvent.type(dialogo.getByLabelText('Frase'), ' Ya.')
+  await userEvent.click(dialogo.getByLabelText('NEREA'))
+  await userEvent.click(dialogo.getByLabelText('LOLA'))
+  await userEvent.click(dialogo.getByRole('button', { name: 'Guardar' }))
+  expect(escena.corregirLinea).toHaveBeenCalledWith(ID, ESCENA_LISTA.lineas[4], 'Esperadme. Ya.', ['n'])
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+it('"Nueva separata" pide confirmación antes de borrar', async () => {
+  lista({ mi_personaje_id: 'b' })
+  render(<App />)
+  await userEvent.click(await boton('Nueva separata'))
+  expect(datos.borrarSeparata).not.toHaveBeenCalled()
+  expect(screen.getByRole('dialog').textContent).toContain('su PDF y sus audios')
+  vi.mocked(datos.obtenerActual).mockResolvedValue(null)
+  await userEvent.click(await boton('Borrar'))
+  expect(await boton('Preparar escena')).toBeDefined()
+  expect(datos.borrarSeparata).toHaveBeenCalledOnce()
+})
+
+describe('voces', () => {
+  const sinVoz = { voz_id: null, voz_nombre: null }
+  it('reparte las voces solo una vez, sin gastar', async () => {
+    const [n, b, l] = ESCENA_LISTA.personajes as [Personaje, Personaje, Personaje]
+    lista({ mi_personaje_id: 'b' }, { ...ESCENA_LISTA, personajes: [{ ...n, ...sinVoz }, b, l] })
+    render(<App />)
+    await waitFor(() => expect(voces.repartirVoces).toHaveBeenCalledExactlyOnceWith(ID))
+    expect(voces.generarAudio).not.toHaveBeenCalled()
   })
 
-  it('resalta mis frases, también las compartidas, y distingue las demás', async () => {
+  it('si no sabe el sexo, lo pregunta antes de buscar voz', async () => {
+    const [n, b, l] = ESCENA_LISTA.personajes as [Personaje, Personaje, Personaje]
+    lista(
+      { mi_personaje_id: 'b' },
+      { ...ESCENA_LISTA, personajes: [{ ...n, ...sinVoz, sexo: 'sin determinar' }, b, l] },
+    )
+    render(<App />)
+    expect(await screen.findByText('¿Qué voz tiene NEREA?')).toBeDefined()
+    expect(voces.repartirVoces).not.toHaveBeenCalled()
+    await userEvent.click(await boton('De mujer'))
+    expect(voces.guardarSexo).toHaveBeenCalledWith('n', 'mujer')
+  })
+
+  it('genera solo lo que falta, nunca lo mío, y luego deja empezar', async () => {
     lista({ mi_personaje_id: 'b' })
-    abrir(`/separata/${ID}`)
-    await screen.findByText('Eres tú')
-    const mias = [...document.querySelectorAll('.linea.mia .texto')].map((e) => e.textContent)
-    expect(mias).toEqual(['No.', '¡Corre!'])
-    expect(document.querySelectorAll('.linea.encabezado')).toHaveLength(1)
-    expect(screen.getByText('NEREA y BRUNO')).toBeDefined()
+    render(<App />)
+    await userEvent.click(await boton('Generar voces'))
+    expect(await boton('Empezar')).toBeDefined()
+    const pedidas = vi.mocked(voces.generarAudio).mock.calls.map(([, p]) => `${p.lineaId}${p.personajeId}`)
+    expect(pedidas.sort()).toEqual(['2n', '5l'])
   })
 
-  it('volver a analizar pide confirmación', async () => {
-    lista()
-    vi.mocked(escena.pedirAnalisis).mockResolvedValue()
-    abrir(`/separata/${ID}`)
-    await userEvent.click(await screen.findByRole('button', { name: 'Volver a analizar' }))
-    expect(escena.pedirAnalisis).not.toHaveBeenCalled()
-    const dialogo = screen.getByRole('dialog')
-    expect(dialogo.textContent).toContain('se borran tus correcciones')
-    await userEvent.click(within(dialogo).getByRole('button', { name: 'Analizar' }))
-    await waitFor(() => expect(escena.pedirAnalisis).toHaveBeenCalledOnce())
+  it('si falla una voz, para y lo explica sin seguir gastando', async () => {
+    lista({ mi_personaje_id: 'l' })
+    vi.mocked(voces.generarAudio).mockRejectedValue({ message: 'Failed to fetch' })
+    render(<App />)
+    await userEvent.click(await boton('Generar voces'))
+    expect((await screen.findByRole('alert')).textContent).toContain('conexión')
+    expect(vi.mocked(voces.generarAudio).mock.calls.length).toBeLessThanOrEqual(2)
+    expect(await boton('Generar voces')).toBeDefined()
   })
 
-  it('corrige, añade, mueve y borra líneas', async () => {
-    lista()
-    for (const f of [escena.guardarLinea, escena.moverLinea, escena.borrarLinea]) {
-      vi.mocked(f).mockResolvedValue()
-    }
-    abrir(`/separata/${ID}`)
-    await userEvent.click(await screen.findByRole('button', { name: 'Corregir' }))
-    const fila = () => within(screen.getByText('No.').closest('li')!)
-
-    await userEvent.click(fila().getByRole('button', { name: 'Subir' }))
-    expect(escena.moverLinea).toHaveBeenCalledWith('3', true)
-
-    await userEvent.click(fila().getByRole('button', { name: 'Editar' }))
-    await userEvent.click(screen.getByLabelText('NEREA'))
-    await userEvent.click(screen.getByLabelText('BRUNO'))
-    await userEvent.type(screen.getByLabelText('Texto'), ' Nada.')
-    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }))
-    expect(escena.guardarLinea).toHaveBeenCalledWith(
-      ID,
-      { id: '3' },
-      { tipo: 'dialogo', texto: 'No. Nada.', acotacion: '', personajes: ['n'] },
-    )
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-
-    await userEvent.click(fila().getByRole('button', { name: 'Añadir debajo' }))
-    await userEvent.type(screen.getByLabelText('Texto'), 'Nueva')
-    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }))
-    expect(vi.mocked(escena.guardarLinea).mock.lastCall?.[1]).toEqual({ despuesDe: '3' })
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-
-    await userEvent.click(fila().getByRole('button', { name: 'Editar' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Borrar línea' }))
-    expect(escena.borrarLinea).not.toHaveBeenCalled()
-    await userEvent.click(screen.getByRole('button', { name: 'Sí, borrar esta línea' }))
-    expect(escena.borrarLinea).toHaveBeenCalledWith('3')
-  })
-
-  it('edita rasgos y une personajes duplicados', async () => {
-    lista()
-    vi.mocked(escena.guardarPersonaje).mockResolvedValue()
-    vi.mocked(escena.unirPersonajes).mockResolvedValue()
-    abrir(`/separata/${ID}`)
-    await userEvent.click(await screen.findByRole('button', { name: 'Editar a BRUNO' }))
-    await userEvent.selectOptions(screen.getByLabelText('Sexo'), 'hombre')
-    await userEvent.type(screen.getByLabelText('Acento'), 'andaluz')
-    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }))
-    expect(escena.guardarPersonaje).toHaveBeenCalledWith(
-      'b',
-      expect.objectContaining({ sexo: 'hombre', acento: 'andaluz', relacion: null }),
-    )
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    await userEvent.click(screen.getByRole('button', { name: 'Editar a BRUNO' }))
-    await userEvent.selectOptions(screen.getByLabelText('¿Está repetido? Únelo con'), 'n')
-    await userEvent.click(screen.getByRole('button', { name: 'Unir con NEREA' }))
-    expect(escena.unirPersonajes).toHaveBeenCalledWith('b', 'n')
+  it('escuchar genera una sola frase de ese personaje', async () => {
+    lista({ mi_personaje_id: 'b' })
+    render(<App />)
+    await userEvent.click(await boton('Escuchar a LOLA'))
+    await waitFor(() => expect(sonidos).toHaveLength(1))
+    expect(voces.generarAudio).toHaveBeenCalledOnce()
+    expect(sonidos[0]).toContain('/5-')
   })
 })
 
-describe('abrir el PDF', () => {
-  const conPdf = separata({ tipo_origen: 'pdf', ruta_archivo: `yo/${ID}/original.pdf` })
-  const enlace = () => screen.findByRole('link', { name: 'Abrir PDF' })
-  const pestana = () => ({
-    opener: {} as unknown,
-    document: { title: '' },
-    location: { replace: vi.fn() },
-    close: vi.fn(),
-  })
-  const simularPestana = (p: ReturnType<typeof pestana> | null) =>
-    vi.spyOn(window, 'open').mockReturnValue(p as unknown as Window | null)
+it('ensaya la escena: mi personaje no suena nunca y la barra espaciadora da paso', async () => {
+  lista({ mi_personaje_id: 'b' })
+  render(<App />)
+  await userEvent.click(await boton('Generar voces'))
+  await userEvent.click(await boton('Empezar'))
+  const ensayo = within(await screen.findByRole('dialog', { name: 'Ensayo' }))
+  await waitFor(() => expect(ensayo.getByText('Te toca')).toBeDefined())
+  expect(document.querySelector('.actual .texto')?.textContent).toBe('No.')
+  expect(document.querySelector('.siguiente')?.textContent).toContain('¡Corre!')
+  expect(ensayo.getByText(/Sin micro/)).toBeDefined()
 
-  beforeEach(() => vi.mocked(datos.obtenerSeparata).mockResolvedValue(conPdf))
-
-  it('con la URL lista es un enlace normal', async () => {
-    vi.mocked(datos.firmarUrl).mockResolvedValue('https://firmada.test/1')
-    const open = simularPestana(null)
-    abrir(`/separata/${ID}`)
-    const a = await enlace()
-    await waitFor(() => expect(a.getAttribute('href')).toBe('https://firmada.test/1'))
-    expect(a.getAttribute('target')).toBe('_blank')
-    fireEvent.click(a)
-    expect(open).not.toHaveBeenCalled()
-  })
-
-  it('sin URL todavía, abre la pestaña en el toque y luego carga el PDF', async () => {
-    let resolver = (_: string) => {}
-    vi.mocked(datos.firmarUrl).mockReturnValue(new Promise((r) => (resolver = r)))
-    const p = pestana()
-    const open = simularPestana(p)
-    abrir(`/separata/${ID}`)
-    expect(fireEvent.click(await enlace())).toBe(false)
-    expect(open).toHaveBeenCalledOnce() // síncrono, dentro del toque
-    expect(p.opener).toBeNull()
-    resolver('https://firmada.test/2')
-    await waitFor(() => expect(p.location.replace).toHaveBeenCalledWith('https://firmada.test/2'))
-  })
-
-  it('si ha caducado, la renueva al tocar', async () => {
-    vi.mocked(datos.firmarUrl).mockResolvedValue('https://firmada.test/vieja')
-    const p = pestana()
-    simularPestana(p)
-    abrir(`/separata/${ID}`)
-    const a = await enlace()
-    await waitFor(() => expect(a.getAttribute('href')).toBe('https://firmada.test/vieja'))
-    vi.mocked(datos.firmarUrl).mockResolvedValue('https://firmada.test/nueva')
-    const ahora = Date.now()
-    vi.spyOn(Date, 'now').mockReturnValue(ahora + 11 * 60_000)
-    fireEvent.click(a)
-    await waitFor(() => expect(p.location.replace).toHaveBeenCalledWith('https://firmada.test/nueva'))
-  })
-
-  it('si no se puede firmar, cierra la pestaña y lo explica', async () => {
-    vi.mocked(datos.firmarUrl).mockRejectedValue({ message: 'Failed to fetch' })
-    const p = pestana()
-    simularPestana(p)
-    abrir(`/separata/${ID}`)
-    fireEvent.click(await enlace())
-    expect((await screen.findByRole('alert')).textContent).toContain('conexión')
-    expect(p.close).toHaveBeenCalled()
-  })
+  fireEvent.keyDown(window, { code: 'Space' })
+  await waitFor(() =>
+    expect(document.querySelector('.actual .texto')?.textContent).toBe('¡Corre!'),
+  )
+  await userEvent.click(ensayo.getByRole('button', { name: 'Sigue' }))
+  await waitFor(() => expect(ensayo.getByText('Fin de la escena')).toBeDefined())
+  expect(sonidos.map((s) => /\/(\d)-/.exec(s)?.[1])).toEqual(['2', '5'])
 })

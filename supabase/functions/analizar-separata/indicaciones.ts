@@ -19,6 +19,7 @@ LÍNEAS, en el orden exacto del documento
 - "dialogo": lo que dice uno o varios personajes. En "texto" va solo lo que se pronuncia: sin el nombre y sin paréntesis de interpretación.
 - "personajes": posiciones (desde 0) en tu lista de personajes de quienes dicen la frase. Varias si la dicen a la vez ("ANA y LUIS", "TODOS"). Vacía en encabezados y acotaciones, y también si de verdad no se puede saber quién habla.
 - "acotacion" (el campo): la indicación propia de esa frase, con sus paréntesis, tal como está escrita: "(susurrando)". Las marcas de voz en off, como (V.O.) u (OFF), van también aquí. Si no hay, null.
+- "direccion": solo en diálogos; en lo demás, null. Es la indicación para el actor de voz que dirá esa frase: de una a tres etiquetas EN INGLÉS, de una a tres palabras cada una, separadas por comas, que describan cómo suena la voz: emoción, intención y ritmo. Ejemplos: "whispers, nervous", "dry, matter-of-fact", "hesitant, slowly", "holding back tears", "amused". Dedúcela de toda la escena: qué quiere el personaje, qué acaba de oír y cómo cambia desde su frase anterior. Busca verdad de cine, contenida, no teatro ni locución; reserva lo extremo ("shouts", "crying") para cuando el guion lo pida. Nunca copies ahí palabras del diálogo, nombres ni acciones que no se oyen.
 - Si hay un paréntesis en mitad de una réplica, divídela en dos diálogos seguidos del mismo personaje: el segundo lleva esa acotación.
 - Si un salto de página parte una réplica, únela en una sola.
 

@@ -13,7 +13,7 @@ const RESULTADO = {
   personajes: [persona('NEREA'), persona('BRUNO')],
   lineas: [
     { tipo: 'encabezado', personajes: [], texto: 'INT. FARO', acotacion: null },
-    { tipo: 'dialogo', personajes: [0], texto: '¿Oyes eso?', acotacion: '(susurrando)' },
+    { tipo: 'dialogo', personajes: [0], texto: '¿Oyes eso?', acotacion: '(susurrando)', direccion: 'whispers' },
     { tipo: 'dialogo', personajes: [0, 1], texto: '¡Corre!', acotacion: null },
   ],
 }
@@ -110,7 +110,7 @@ it('al volver a analizar mantiene mi personaje si sigue con el mismo nombre', as
   expect((await estado())?.mi_personaje_id).toBeNull()
 })
 
-it('añade, corrige, mueve y borra líneas', async () => {
+it('añade y corrige líneas sin perder la dirección', async () => {
   await guardar(await reservar())
   const poner = (linea: unknown, tras: unknown, tipo: string, texto: string, quien: unknown[]) =>
     como(ANA, 'select public.guardar_linea($1, $2, $3, $4, $5, null, $6)', [
@@ -124,39 +124,23 @@ it('añade, corrige, mueve y borra líneas', async () => {
   const deNadie = 'select count(*)::int from public.lineas_personajes where linea_id = $1'
   expect(await valor(ANA, deNadie, [await idLinea('Primera')])).toBe(0)
 
-  const mover = (linea: unknown, subir: boolean) =>
-    como(ANA, 'select public.mover_linea($1, $2)', [linea, subir])
-  await mover(await idLinea('Nueva'), true)
-  await mover(await idLinea('Primera'), true) // ya es la primera
-  await mover(await idLinea('¿Oyes eso?'), false)
-  await como(ANA, `delete from public.lineas where texto = 'Primera'`)
-  expect(await textos()).toEqual(['Nueva', 'INT. FARO', '¡Corre!', '¿Oyes eso?'])
-
   await poner(await idLinea('Nueva'), null, 'dialogo', 'Corregida', [])
   expect(await valor(ANA, deNadie, [await idLinea('Corregida')])).toBe(0)
-})
-
-it('une dos personajes sin duplicar frases y conserva el mío', async () => {
-  await guardar(await reservar())
-  const [nerea, bruno] = [await idPersonaje('NEREA'), await idPersonaje('BRUNO')]
-  await como(ANA, 'update public.separatas set mi_personaje_id = $1', [nerea])
-  await como(ANA, 'select public.unir_personajes($1, $2)', [nerea, bruno])
-  expect((await estado())?.mi_personaje_id).toBe(bruno)
-  const filas = await como(ANA, 'select personaje_id from public.lineas_personajes')
-  expect(filas.rows).toEqual([{ personaje_id: bruno }, { personaje_id: bruno }])
-  await expect(como(ANA, 'select public.unir_personajes($1, $1)', [bruno])).rejects.toThrow()
+  await poner(await idLinea('¿Oyes eso?'), null, 'dialogo', '¿Lo oyes?', [bruno])
+  expect(await valor(ANA, `select direccion from public.lineas where texto = '¿Lo oyes?'`)).toBe('whispers')
 })
 
 it('no se puede editar mientras se analiza', async () => {
   await guardar(await reservar())
   const linea = await idLinea('¡Corre!')
   await reservar()
-  await expect(como(ANA, 'select public.mover_linea($1, true)', [linea])).rejects.toThrow('no_editable')
+  await expect(
+    como(ANA, `select public.guardar_linea($1, $2, null, 'dialogo', 'x', null, '{}')`, [ID, linea]),
+  ).rejects.toThrow('no_editable')
 })
 
 it('otro usuario y quien no tiene sesión no ven ni tocan nada', async () => {
   await guardar(await reservar())
-  const nerea = await idPersonaje('NEREA')
   await como(
     ANA,
     `insert into public.analisis (separata_id, intento, modelo, resultado, duracion_ms) values ($1, 1, 'm', 'bien', 1)`,
@@ -173,9 +157,6 @@ it('otro usuario y quien no tiene sesión no ven ni tocan nada', async () => {
   await expect(
     como(LEO, `insert into public.personajes (separata_id, orden, nombre) values ($1, 9, 'X')`, [ID]),
   ).rejects.toThrow('foreign key')
-  await expect(
-    como(LEO, 'select public.unir_personajes($1, $2)', [nerea, await idPersonaje('BRUNO')]),
-  ).rejects.toThrow('personajes_no_validos')
   await expect(como(ANA, 'delete from public.analisis')).rejects.toThrow('permission denied')
 })
 

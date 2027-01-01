@@ -12,18 +12,15 @@ vi.mock('../src/lib/cliente', () => ({
 
 import { anotarPendiente, pendientesDe } from '../src/datos/pendientes'
 import { borrarSeparata, guardarSeparata, limpiarPendientes } from '../src/datos/separatas'
-import type { DatosSeparata } from '../src/datos/separatas'
+import type { Original } from '../src/datos/separatas'
 
 const RUTA = `${ANA}/${ID}/original.pdf`
-const conPdf = (titulo = 'El faro'): DatosSeparata => ({
-  titulo,
-  proyecto: '',
-  fechaLimite: null,
-  original: { tipo: 'pdf', archivo: pdfDePrueba() },
-})
+const conPdf = (): Original => ({ tipo: 'pdf', archivo: pdfDePrueba() })
+const AUDIO = `${ANA}/${ID}/linea-abc.mp3`
 const nada = () => {
   expect(falso.fichas.size).toBe(0)
   expect(falso.archivos.size).toBe(0)
+  expect(falso.audios.size).toBe(0)
 }
 
 beforeEach(() => {
@@ -41,12 +38,12 @@ describe('guardar', () => {
 
   it('fija el tipo PDF aunque el móvil no lo informe', async () => {
     const archivo = new File(['%PDF-1.4'], 'x.pdf', { type: '' })
-    await guardarSeparata(ANA, ID, { ...conPdf(), original: { tipo: 'pdf', archivo } })
+    await guardarSeparata(ANA, ID, { tipo: 'pdf', archivo })
     expect(falso.archivos.get(RUTA)?.type).toBe('application/pdf')
   })
 
   it('guarda texto sin archivo', async () => {
-    await guardarSeparata(ANA, ID, { ...conPdf(), original: { tipo: 'texto', texto: ESCENA } })
+    await guardarSeparata(ANA, ID, { tipo: 'texto', texto: ESCENA })
     expect(falso.fichas.get(ID)?.texto_original).toBe(ESCENA)
     expect(falso.archivos.size).toBe(0)
   })
@@ -102,9 +99,10 @@ describe('borrar', () => {
   beforeEach(() => {
     falso.fichas.set(ID, ficha)
     falso.archivos.set(RUTA, pdfDePrueba())
+    falso.audios.set(AUDIO, pdfDePrueba())
   })
 
-  it('borra archivo y ficha', async () => {
+  it('borra archivo, audios y ficha', async () => {
     await borrarSeparata(ficha)
     nada()
   })
@@ -117,6 +115,8 @@ describe('borrar', () => {
 
   it('detecta un borrado que no borra nada', async () => {
     falso.retirarSinEfecto()
+    await expect(borrarSeparata(ficha)).rejects.toThrow('No se han podido borrar los audios')
+    falso.audios.clear()
     await expect(borrarSeparata(ficha)).rejects.toThrow('No se ha podido borrar el archivo')
     expect(falso.fichas.has(ID)).toBe(true)
   })

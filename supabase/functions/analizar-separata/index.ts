@@ -4,7 +4,7 @@ import { createClient } from '@supabase/supabase-js'
 import { corsHeaders } from '@supabase/supabase-js/cors'
 import { analizar } from './analizar.ts'
 import { calcularCoste, crearLlamada, MODELO } from './claude.ts'
-import { autorizar, ErrorHttp, leerPeticion } from './peticion.ts'
+import { autorizar, ErrorHttp, leerPeticion } from '../_compartido/peticion.ts'
 
 declare const Deno: {
   env: { get(nombre: string): string | undefined }

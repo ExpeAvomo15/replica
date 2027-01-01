@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { explicarError } from '../src/lib/errores'
-import { MAX_BYTES_PDF, problemaDelPdf, tituloDesdeArchivo } from '../src/lib/validacion'
+import { MAX_BYTES_PDF, problemaDelPdf } from '../src/lib/validacion'
 import { pdfDePrueba } from './escena'
 
 const conTamano = (bytes: number) => {
@@ -17,9 +17,6 @@ it('acepta un PDF de hasta 10 MB y rechaza el resto', async () => {
   expect(await problemaDelPdf(new File(['hola'], 'falso.pdf'))).toContain('no es un PDF')
 })
 
-it('propone un título a partir del archivo', () => {
-  expect(tituloDesdeArchivo('el_faro  v2.PDF')).toBe('el faro v2')
-})
 
 it('explica los errores habituales', () => {
   expect(explicarError({ message: 'Failed to fetch' }, 'No se pudo.')).toContain('conexión')

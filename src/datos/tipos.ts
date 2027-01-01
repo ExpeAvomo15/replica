@@ -37,6 +37,10 @@ export type Personaje = {
   caracter: string | null
   relacion: string | null
   acento: string | null
+  voz_id: string | null
+  voz_nombre: string | null
+  /** De 0,7 a 1,3. Se aplica al reproducir, no al generar. */
+  velocidad: number
 }
 
 export type TipoLinea = 'dialogo' | 'acotacion' | 'encabezado'
@@ -49,6 +53,17 @@ type FilaLinea = {
   tipo: TipoLinea
   texto: string
   acotacion: string | null
+  /** Cómo decirla (emoción, intención, ritmo). Nunca se pronuncia. */
+  direccion: string | null
+}
+
+/** Audio generado y caracteres que costó. */
+type FilaAudio = {
+  separata_id: string | null
+  linea_id: string
+  clave: string
+  caracteres: number
+  listo: boolean
 }
 
 type FilaLineaPersonaje = {
@@ -59,7 +74,7 @@ type FilaLineaPersonaje = {
 }
 
 /** Una línea de la escena con quienes la dicen (varios si hablan a la vez). */
-export type Linea = Pick<FilaLinea, 'id' | 'tipo' | 'texto' | 'acotacion'> & {
+export type Linea = Pick<FilaLinea, 'id' | 'tipo' | 'texto' | 'acotacion' | 'direccion'> & {
   personajes: string[]
 }
 
@@ -71,20 +86,6 @@ type Tabla<Fila> = {
   Update: Partial<Fila>
   Relationships: []
 }
-
-/** Lo que pinta la lista: sin el texto completo, que puede ser largo. */
-export type SeparataResumen = Pick<
-  Separata,
-  | 'id'
-  | 'titulo'
-  | 'proyecto'
-  | 'fecha_limite'
-  | 'tipo_origen'
-  | 'ruta_archivo'
-  | 'estado'
-  | 'mensaje_error'
-  | 'creada_en'
->
 
 type SeparataNueva = Pick<Separata, 'id' | 'user_id' | 'titulo' | 'tipo_origen'> & Partial<Separata>
 
@@ -100,6 +101,7 @@ export type BaseDeDatos = {
       personajes: Tabla<Personaje>
       lineas: Tabla<FilaLinea>
       lineas_personajes: Tabla<FilaLineaPersonaje>
+      audios: Tabla<FilaAudio>
     }
     Views: Record<string, never>
     Functions: {
@@ -116,8 +118,6 @@ export type BaseDeDatos = {
         }
         Returns: string
       }
-      mover_linea: { Args: { p_linea: string; p_subir: boolean }; Returns: undefined }
-      unir_personajes: { Args: { p_sobra: string; p_queda: string }; Returns: undefined }
     }
   }
 }

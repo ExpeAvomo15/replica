@@ -14,6 +14,7 @@ const LineaSchema = z.object({
   personajes: z.array(z.int()),
   acotacion: z.string().nullable(),
   texto: z.string(),
+  direccion: z.string().nullable(),
 })
 
 /** Lo que se le pide a Claude. Las reglas que el esquema no expresa van en validar(). */

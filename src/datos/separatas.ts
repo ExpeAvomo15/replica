@@ -1,27 +1,22 @@
+import { BUCKET_AUDIOS } from '../../supabase/functions/_compartido/audio.ts'
 import { supabase } from '../lib/cliente'
 import { ErrorVisible } from '../lib/errores'
 import { anotarPendiente, pendientesDe, tacharPendiente } from './pendientes'
-import type { Separata, SeparataResumen } from './tipos'
+import type { Separata } from './tipos'
 
 const BUCKET = 'separatas'
-export const SEGUNDOS_URL = 10 * 60
 const EDAD_LIMPIEZA_MS = 15 * 60 * 1000
 
 export type Original = { tipo: 'pdf'; archivo: File } | { tipo: 'texto'; texto: string }
 
-export interface DatosSeparata {
-  titulo: string
-  proyecto: string
-  fechaLimite: string | null
-  original: Original
-}
-
-export async function listarSeparatas(): Promise<SeparataResumen[]> {
+/** La escena actual: la última guardada. */
+export async function obtenerActual(): Promise<Separata | null> {
   const { data, error } = await supabase
     .from('separatas')
-    .select(
-      'id, titulo, proyecto, fecha_limite, tipo_origen, ruta_archivo, estado, mensaje_error, creada_en',
-    )
+    .select('*')
+    .order('creada_en', { ascending: false })
+    .limit(1)
+    .maybeSingle()
   if (error) throw error
   return data
 }
@@ -42,16 +37,13 @@ export async function obtenerSeparata(id: string): Promise<Separata | null> {
 export async function guardarSeparata(
   userId: string,
   id: string,
-  datos: DatosSeparata,
+  original: Original,
 ): Promise<void> {
-  const { original } = datos
   const ruta = original.tipo === 'pdf' ? `${userId}/${id}/original.pdf` : null
   const ficha = {
     id,
     user_id: userId,
-    titulo: datos.titulo.trim(),
-    proyecto: datos.proyecto.trim(),
-    fecha_limite: datos.fechaLimite,
+    titulo: 'Escena', // lo exige la tabla; la app no lo enseña
     tipo_origen: original.tipo,
     ruta_archivo: ruta,
     texto_original: original.tipo === 'texto' ? original.texto : null,
@@ -117,21 +109,28 @@ async function borrarArchivo(ruta: string): Promise<void> {
   const resto = await bucket.list(ruta.slice(0, corte))
   if (resto.error) throw resto.error
   if (resto.data.some((a) => a.name === ruta.slice(corte + 1))) {
-    throw new ErrorVisible('No se ha podido borrar el archivo. La separata sigue en tu lista.')
+    throw new ErrorVisible('No se ha podido borrar el archivo. Vuelve a intentarlo.')
   }
 }
 
-/** Primero el archivo y después la ficha: si algo falla, se puede reintentar. */
+async function borrarAudios(carpeta: string): Promise<void> {
+  const bucket = supabase.storage.from(BUCKET_AUDIOS)
+  for (;;) {
+    const lista = await bucket.list(carpeta, { limit: 500 })
+    if (lista.error) throw lista.error
+    if (lista.data.length === 0) return
+    const { data, error } = await bucket.remove(lista.data.map((a) => `${carpeta}/${a.name}`))
+    if (error) throw error
+    if (data.length === 0) throw new ErrorVisible('No se han podido borrar los audios.')
+  }
+}
+
+/** Primero los archivos y después la ficha: si algo falla, se puede reintentar. */
 export async function borrarSeparata(
-  separata: Pick<Separata, 'id' | 'ruta_archivo'>,
+  separata: Pick<Separata, 'id' | 'user_id' | 'ruta_archivo'>,
 ): Promise<void> {
+  await borrarAudios(`${separata.user_id}/${separata.id}`)
   if (separata.ruta_archivo) await borrarArchivo(separata.ruta_archivo)
   const { error } = await supabase.from('separatas').delete().eq('id', separata.id)
   if (error) throw error
-}
-
-export async function firmarUrl(ruta: string): Promise<string> {
-  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(ruta, SEGUNDOS_URL)
-  if (error) throw error
-  return data.signedUrl
 }

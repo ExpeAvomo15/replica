@@ -9,3 +9,9 @@ enabled = true
 verify_jwt = true
 import_map = "./functions/analizar-separata/deno.json"
 entrypoint = "./functions/analizar-separata/index.ts"
+
+[functions.voces]
+enabled = true
+verify_jwt = true
+import_map = "./functions/voces/deno.json"
+entrypoint = "./functions/voces/index.ts"
