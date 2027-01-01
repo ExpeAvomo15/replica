@@ -15,8 +15,10 @@ import type { EscenaDePrueba, ReplicaExtraida } from './escenas.ts'
 import { pdfConTexto, pdfEscaneado } from './pdf.ts'
 
 const TOPE_USD = 2
+/** Peor caso de un intento: 32.000 tokens de salida y una entrada holgada. */
+const PEOR_INTENTO_USD = 0.35
 /** Lo que se reserva por análisis antes de empezarlo, con sus dos intentos. */
-const MARGEN_USD = 0.3
+const MARGEN_USD = 2 * PEOR_INTENTO_USD
 const ESPERA_MS = 200_000
 const FORMATOS = ['texto', 'pdf', 'escaneado'] as const
 type Formato = (typeof FORMATOS)[number]
@@ -64,8 +66,12 @@ async function invocar(supabase: SupabaseClient, separata_id: string, reintento 
 }
 
 async function gastado(supabase: SupabaseClient): Promise<number> {
-  const filas = bien(await supabase.from('analisis').select('coste_usd')) ?? []
-  return filas.reduce((suma, f) => suma + Number(f.coste_usd), 0)
+  const filas = bien(await supabase.from('analisis').select('coste_usd, tokens_salida')) ?? []
+  // Un intento cortado no dice cuánto generó: para el tope se cuenta el peor caso.
+  return filas.reduce(
+    (suma, f) => suma + (f.tokens_salida ? Number(f.coste_usd) : PEOR_INTENTO_USD),
+    0,
+  )
 }
 
 async function crear(supabase: SupabaseClient, userId: string, e: EscenaDePrueba, f: Formato) {
@@ -184,6 +190,9 @@ for (const e of ESCENAS.filter((x) => !filtro || x.nombre === filtro)) {
       if (error) throw new Error(error.message)
       const inicio = Date.now()
       const estado = await invocar(yo.supabase, id)
+      if (estado === 403) {
+        throw new Error('La función no te reconoce: revisa el secreto USUARIO_PERMITIDO_ID.')
+      }
       if (estado !== 202) throw new Error(`La función respondió ${estado}.`)
       // El segundo toque seguido no puede pagar otro análisis.
       const repetido = await invocar(yo.supabase, id)
@@ -226,7 +235,7 @@ for (const e of ESCENAS.filter((x) => !filtro || x.nombre === filtro)) {
 informe['gastado_total_usd'] = await gastado(yo.supabase)
 mkdirSync('material', { recursive: true })
 writeFileSync('material/resultado-prueba.json', JSON.stringify(informe, null, 2))
-console.log(`\nGastado en total: ${(informe['gastado_total_usd'] as number).toFixed(4)} $`)
+console.log(`\nGastado en total (si hubo cortes, contados por lo alto): ${(informe['gastado_total_usd'] as number).toFixed(4)} $`)
 console.log(todoBien ? 'TODO BIEN' : 'HAY FALLOS')
 console.log('Detalle en material/resultado-prueba.json (no se sube al repo).')
 await yo.supabase.auth.signOut({ scope: 'local' })
