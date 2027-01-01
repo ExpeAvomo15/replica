@@ -1,7 +1,8 @@
 /**
  * Prueba de verdad contra Supabase y Claude. GASTA SALDO (con tope).
- *   npm run probar:real            escenas + segundo usuario
+ *   npm run probar:real            todas las escenas
  *   npm run probar:real -- faro    solo una escena
+ * Antes de gastar comprueba el acceso de los dos usuarios; si falla, se para.
  * Pide las contraseñas en la terminal: no se muestran, no se guardan.
  * Borra lo que crea y deja el resultado en material/ (fuera del repo).
  */
@@ -45,13 +46,29 @@ function preguntar(pregunta: string, oculto = false): Promise<string> {
   })
 }
 
+/** Lo que nunca puede acabar en el informe ni en pantalla dentro de un error. */
+const privado = new Set<string>()
+function mensajeDe(error: unknown): string {
+  let texto = error instanceof Error ? error.message : String(error)
+  for (const dato of privado) texto = texto.replaceAll(dato, '[oculto]')
+  return texto
+    .replace(/eyJ[\w-]+(\.[\w-]+)*/g, '[oculto]')
+    .replace(/\b(sb|sk|sbp)[_-][\w-]{8,}/g, '[oculto]')
+}
+
+/** Fallo de acceso o de preparación: no tiene sentido seguir con más análisis. */
+class Parada extends Error {}
+
 async function entrar(quien: string) {
   const email = await preguntar(`Email de ${quien}: `)
   if (!email) return null
   const password = await preguntar('Contraseña (no se verá): ', true)
+  privado.add(email)
+  if (password) privado.add(password)
   const supabase = createClient(url, clave, { auth: { persistSession: false } })
   const { data, error } = await supabase.auth.signInWithPassword({ email, password })
-  if (error) throw new Error(`No se ha podido entrar: ${error.message}`)
+  if (error) throw new Parada(`No se ha podido entrar con ${quien}: ${error.message}`)
+  privado.add(data.user.id)
   return { supabase, userId: data.user.id }
 }
 
@@ -138,106 +155,168 @@ async function leerEscena(supabase: SupabaseClient, id: string) {
   return { fichas, replicas, otras }
 }
 
-const yo = await entrar('tu usuario de la app')
-if (!yo) throw new Error('Hace falta tu usuario.')
-console.log('Segundo usuario, para comprobar que NO puede gastar tu saldo (Intro para saltarlo).')
-const otro = await entrar('el usuario de prueba')
+type Usuario = NonNullable<Awaited<ReturnType<typeof entrar>>>
 
-const informe: Record<string, unknown> = { fecha: new Date().toISOString(), analisis: [] }
-const filtro = process.argv[2]
-let todoBien = true
-
-// ------------------------------------------------ Quién puede gastar
 const acceso: Record<string, unknown> = {}
-const sinSesion = await fetch(`${url}/functions/v1/analizar-separata`, {
-  method: 'POST',
-  headers: { apikey: clave, 'content-type': 'application/json' },
-  body: JSON.stringify({ separata_id: crypto.randomUUID() }),
-})
-acceso['sin_sesion'] = sinSesion.status
-todoBien &&= sinSesion.status === 401
-if (otro && otro.userId !== yo.userId) {
-  // Con una separata suya y válida: lo único que lo frena es no ser el permitido.
-  const suya = await crear(otro.supabase, otro.userId, ESCENAS[0]!, 'texto')
-  acceso['otro_usuario'] = await invocar(otro.supabase, suya.id)
-  const filas = bien(await otro.supabase.from('analisis').select('id'))!
-  acceso['otro_usuario_llamadas_a_claude'] = filas.length
-  acceso['otro_usuario_ve_separatas_ajenas'] = bien(
-    await otro.supabase.from('separatas').select('id').neq('user_id', otro.userId),
-  )!.length
-  await borrar(otro.supabase, suya.id, suya.ruta)
-  todoBien &&=
-    acceso['otro_usuario'] === 403 &&
-    filas.length === 0 &&
-    acceso['otro_usuario_ve_separatas_ajenas'] === 0
-} else {
-  acceso['otro_usuario'] = 'no probado'
+const analisis: Record<string, unknown>[] = []
+const errores: string[] = []
+const informe = { fecha: new Date().toISOString(), resultado: '', acceso, errores, analisis }
+const apuntar = (error: unknown) => {
+  const mensaje = mensajeDe(error)
+  errores.push(mensaje)
+  return mensaje
 }
-informe['acceso'] = acceso
-console.log('Acceso:', acceso)
 
-// -------------------------------------------------- Escenas de verdad
-for (const e of ESCENAS.filter((x) => !filtro || x.nombre === filtro)) {
-  for (const f of FORMATOS) {
-    const antes = await gastado(yo.supabase)
-    if (antes + MARGEN_USD > TOPE_USD) {
-      console.log(`Tope de ${TOPE_USD} $ cerca (${antes.toFixed(3)} $): paro aquí.`)
-      todoBien = false
-      break
+/**
+ * Con una separata que no existe la función contesta antes de llegar a Claude:
+ * 404 si reconoce al usuario y 403 si no. No gasta.
+ */
+const tantear = (u: Usuario) => invocar(u.supabase, crypto.randomUUID())
+
+async function comprobarAcceso(): Promise<Usuario> {
+  const sinSesion = await fetch(`${url}/functions/v1/analizar-separata`, {
+    method: 'POST',
+    headers: { apikey: clave, 'content-type': 'application/json' },
+    body: JSON.stringify({ separata_id: crypto.randomUUID() }),
+  })
+  acceso['sin_sesion'] = sinSesion.status
+  if (sinSesion.status !== 401) throw new Parada(`Sin sesión respondió ${sinSesion.status}, no 401.`)
+
+  const yo = await entrar('tu usuario de la app')
+  if (!yo) throw new Parada('Hace falta tu usuario.')
+  acceso['mi_usuario'] = await tantear(yo)
+  if (acceso['mi_usuario'] === 403) {
+    throw new Parada('La función no te reconoce: revisa el valor de USUARIO_PERMITIDO_ID.')
+  }
+  if (acceso['mi_usuario'] !== 404) {
+    throw new Parada(`La función respondió ${acceso['mi_usuario']} a tu usuario, no 404.`)
+  }
+
+  const otro = await entrar('el segundo usuario, el de prueba')
+  if (!otro) throw new Parada('Hace falta el segundo usuario.')
+  if (otro.userId === yo.userId) throw new Parada('Has indicado dos veces el mismo usuario.')
+  try {
+    acceso['otro_usuario'] = await tantear(otro)
+    if (acceso['otro_usuario'] !== 403) {
+      throw new Parada(`Al segundo usuario le respondió ${acceso['otro_usuario']}, no 403.`)
     }
-    const { id, ruta, error } = await crear(yo.supabase, yo.userId, e, f)
+    // Ahora con una separata suya y válida: lo único que lo frena es no ser el permitido.
+    const suya = await crear(otro.supabase, otro.userId, ESCENAS[0]!, 'texto')
     try {
-      if (error) throw new Error(error.message)
-      const inicio = Date.now()
-      const estado = await invocar(yo.supabase, id)
-      if (estado === 403) {
-        throw new Error('La función no te reconoce: revisa el secreto USUARIO_PERMITIDO_ID.')
-      }
-      if (estado !== 202) throw new Error(`La función respondió ${estado}.`)
-      // El segundo toque seguido no puede pagar otro análisis.
-      const repetido = await invocar(yo.supabase, id)
-      let fin = await esperar(yo.supabase, id)
-      if (fin.estado === 'error' && fin.analisis_reintentar) {
-        await invocar(yo.supabase, id, true)
-        fin = await esperar(yo.supabase, id)
-      }
-      const segundos = (Date.now() - inicio) / 1000
-      const intentos = bien(
-        await yo.supabase
-          .from('analisis')
-          .select('intento, resultado, tokens_entrada, tokens_salida, coste_usd, duracion_ms')
-          .eq('separata_id', id)
-          .order('creado_en'),
-      )!
-      const escena = await leerEscena(yo.supabase, id)
-      const fallos =
-        fin.estado === 'lista' ? compararReplicas(e, escena.replicas) : [String(fin.mensaje_error)]
-      if (repetido !== 409) fallos.push(`el segundo toque respondió ${repetido}, no 409`)
-      todoBien &&= fallos.length === 0
-      const coste = intentos.reduce((s, i) => s + Number(i.coste_usd), 0)
-      ;(informe['analisis'] as unknown[]).push({
-        escena: e.nombre, formato: f, fallos, segundos, coste, intentos, resumen: fin.resumen, ...escena,
-      })
-      console.log(
-        `${fallos.length ? 'MAL ' : 'BIEN'} ${e.nombre} ${f}: ${escena.replicas.length}/${e.replicas.length} réplicas, ` +
-          `${segundos.toFixed(0)} s, ${coste.toFixed(4)} $`,
-      )
-      for (const fallo of fallos) console.log('     ', fallo)
-    } catch (error) {
-      todoBien = false
-      console.log(`MAL  ${e.nombre} ${f}:`, (error as Error).message)
+      if (suya.error) throw new Parada(`Separata del segundo usuario: ${suya.error.message}`)
+      acceso['otro_usuario_con_separata'] = await invocar(otro.supabase, suya.id)
+      acceso['otro_usuario_llamadas_a_claude'] = bien(
+        await otro.supabase.from('analisis').select('id'),
+      )!.length
+      acceso['otro_usuario_ve_separatas_ajenas'] = bien(
+        await otro.supabase.from('separatas').select('id').neq('user_id', otro.userId),
+      )!.length
     } finally {
-      await borrar(yo.supabase, id, ruta)
+      await borrar(otro.supabase, suya.id, suya.ruta)
     }
+    if (
+      acceso['otro_usuario_con_separata'] !== 403 ||
+      acceso['otro_usuario_llamadas_a_claude'] !== 0 ||
+      acceso['otro_usuario_ve_separatas_ajenas'] !== 0
+    ) {
+      throw new Parada('El segundo usuario ha podido hacer algo que no debía.')
+    }
+  } finally {
+    await otro.supabase.auth.signOut({ scope: 'local' })
+  }
+  return yo
+}
+
+async function probarEscena({ supabase, userId }: Usuario, e: EscenaDePrueba, f: Formato) {
+  const { id, ruta, error } = await crear(supabase, userId, e, f)
+  const inicio = Date.now()
+  const ficha: Record<string, unknown> = { escena: e.nombre, formato: f }
+  analisis.push(ficha)
+  const fallos: string[] = []
+  ficha['fallos'] = fallos
+  try {
+    if (error) throw new Error(error.message)
+    const estado = await invocar(supabase, id)
+    if (estado === 401 || estado === 403) {
+      throw new Parada(`La función ha dejado de reconocerte (${estado}).`)
+    }
+    if (estado !== 202) throw new Parada(`La función respondió ${estado} y no ha empezado.`)
+    // El segundo toque seguido no puede pagar otro análisis.
+    const repetido = await invocar(supabase, id)
+    if (repetido !== 409) fallos.push(`el segundo toque respondió ${repetido}, no 409`)
+    let fin = await esperar(supabase, id)
+    if (fin.estado === 'error' && fin.analisis_reintentar) {
+      await invocar(supabase, id, true)
+      fin = await esperar(supabase, id)
+    }
+    ficha['resumen'] = fin.resumen
+    const escena = await leerEscena(supabase, id)
+    Object.assign(ficha, escena)
+    if (fin.estado === 'lista') fallos.push(...compararReplicas(e, escena.replicas))
+    else fallos.push(String(fin.mensaje_error))
+  } catch (fallo) {
+    fallos.push(apuntar(fallo))
+    if (fallo instanceof Parada) throw fallo
+  } finally {
+    ficha['segundos'] = (Date.now() - inicio) / 1000
+    const intentos = await supabase
+      .from('analisis')
+      .select('intento, resultado, tokens_entrada, tokens_salida, coste_usd, duracion_ms')
+      .eq('separata_id', id)
+      .order('creado_en')
+    if (intentos.error) fallos.push(apuntar(intentos.error.message))
+    ficha['intentos'] = intentos.data ?? []
+    const coste = (intentos.data ?? []).reduce((suma, i) => suma + Number(i.coste_usd), 0)
+    ficha['coste'] = coste
+    try {
+      await borrar(supabase, id, ruta)
+      ficha['borrada'] = true
+    } catch (fallo) {
+      ficha['borrada'] = false
+      fallos.push(`no se ha podido borrar: ${apuntar(fallo)}`)
+    }
+    console.log(
+      `${fallos.length ? 'MAL ' : 'BIEN'} ${e.nombre} ${f}: ` +
+        `${(ficha['segundos'] as number).toFixed(0)} s, ${coste.toFixed(4)} $`,
+    )
+    for (const fallo of fallos) console.log('     ', fallo)
   }
 }
 
-informe['gastado_total_usd'] = await gastado(yo.supabase)
+let yo: Usuario | null = null
+try {
+  const filtro = process.argv[2]
+  const escenas = ESCENAS.filter((e) => !filtro || e.nombre === filtro)
+  if (!escenas.length) throw new Parada(`No hay ninguna escena que se llame así.`)
+  yo = await comprobarAcceso()
+  console.log('Acceso correcto. Empiezan los análisis.')
+  for (const e of escenas) {
+    for (const f of FORMATOS) {
+      const antes = await gastado(yo.supabase)
+      if (antes + MARGEN_USD > TOPE_USD) {
+        throw new Parada(`Tope de ${TOPE_USD} $ cerca (${antes.toFixed(3)} $).`)
+      }
+      await probarEscena(yo, e, f)
+    }
+  }
+} catch (error) {
+  const mensaje = mensajeDe(error)
+  if (errores.at(-1) !== mensaje) errores.push(mensaje)
+  console.log('\nPARADO:', mensaje)
+}
+
+const gastadoTotal = yo ? await gastado(yo.supabase).catch(() => null) : 0
+const todoBien = !errores.length && analisis.every((a) => !(a['fallos'] as string[]).length)
+informe.resultado = todoBien ? 'TODO BIEN' : 'HAY FALLOS'
 mkdirSync('material', { recursive: true })
-writeFileSync('material/resultado-prueba.json', JSON.stringify(informe, null, 2))
-console.log(`\nGastado en total (si hubo cortes, contados por lo alto): ${(informe['gastado_total_usd'] as number).toFixed(4)} $`)
-console.log(todoBien ? 'TODO BIEN' : 'HAY FALLOS')
+writeFileSync(
+  'material/resultado-prueba.json',
+  JSON.stringify({ ...informe, gastado_total_usd: gastadoTotal }, null, 2),
+)
+console.log(
+  `\nGastado en total (si hubo cortes, contados por lo alto): ${gastadoTotal?.toFixed(4) ?? '?'} $`,
+)
+console.log(informe.resultado)
 console.log('Detalle en material/resultado-prueba.json (no se sube al repo).')
-await yo.supabase.auth.signOut({ scope: 'local' })
-await otro?.supabase.auth.signOut({ scope: 'local' })
+await yo?.supabase.auth.signOut({ scope: 'local' })
 process.exit(todoBien ? 0 : 1)
