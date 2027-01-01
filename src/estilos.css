@@ -119,7 +119,7 @@ fieldset {
 .aviso,
 .vacio,
 .proyecto,
-.hueco {
+.tenue {
   color: var(--tenue);
 }
 
@@ -298,6 +298,7 @@ fieldset {
 }
 
 .campo input,
+.campo select,
 .campo textarea {
   width: 100%;
   min-width: 0;
@@ -409,12 +410,6 @@ fieldset {
   white-space: pre-wrap;
 }
 
-.hueco {
-  padding: 1.25rem;
-  border: 2px dashed var(--linea);
-  border-radius: var(--radio);
-}
-
 dialog {
   width: min(32rem, calc(100vw - 2rem));
   padding: 1.5rem;
@@ -438,4 +433,182 @@ dialog::backdrop {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0.75rem;
+}
+
+dialog {
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
+
+dialog form {
+  gap: 1rem;
+}
+
+summary {
+  min-height: var(--dedo);
+  align-content: center;
+  cursor: pointer;
+}
+
+/* Análisis */
+.progreso [role='status'] {
+  font-size: 1.375rem;
+  font-weight: 700;
+}
+
+.barra-progreso {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--linea) 35%, var(--foco) 50%, var(--linea) 65%);
+  background-size: 300% 100%;
+  animation: avanzar 1.8s linear infinite;
+}
+
+@keyframes avanzar {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .barra-progreso {
+    animation: none;
+  }
+}
+
+/* Personajes */
+.tarjetas {
+  display: grid;
+  gap: 0.75rem;
+  list-style: none;
+}
+
+.tarjeta {
+  border: 2px solid var(--linea);
+  border-radius: var(--radio);
+  background: var(--tarima);
+}
+
+.tarjeta.mia {
+  border-color: var(--foco);
+}
+
+.elegir {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: 100%;
+  padding: 1rem 1rem 0.25rem;
+  border: 0;
+  border-radius: var(--radio);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.soy {
+  color: var(--foco);
+}
+
+.tarjeta > .enlace {
+  margin-left: 0.75rem;
+}
+
+/* Guion */
+.guion {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.linea .texto {
+  white-space: pre-wrap;
+}
+
+.linea.dialogo .texto {
+  font-size: 1.5rem;
+  line-height: 1.4;
+}
+
+.linea.acotacion .texto {
+  color: var(--tenue);
+  font-style: italic;
+}
+
+.linea.encabezado .texto {
+  color: var(--tenue);
+  font-weight: 750;
+}
+
+.quien {
+  color: var(--tenue);
+  font-weight: 700;
+}
+
+.indicacion {
+  font-style: italic;
+  font-weight: 400;
+}
+
+.linea.mia {
+  margin-inline: -0.75rem;
+  padding: 0.75rem;
+  border-radius: var(--radio);
+  background: var(--foco);
+  color: var(--sala);
+}
+
+.linea.mia .quien,
+.linea.mia .enlace {
+  color: var(--sala);
+}
+
+.herramientas {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1rem;
+}
+
+.enlace:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.quienes {
+  gap: 0;
+}
+
+.quienes legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.casilla {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: var(--dedo);
+}
+
+.casilla input {
+  width: 1.5rem;
+  height: 1.5rem;
+  accent-color: var(--foco);
+}
+
+.unir {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--linea);
 }

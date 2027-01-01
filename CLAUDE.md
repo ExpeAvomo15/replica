@@ -12,7 +12,7 @@ Interfaz en español, pensada primero para móvil.
 | Bloque | Qué incluye | Estado |
 | --- | --- | --- |
 | 1. Cimientos | Login, separatas, Storage, RLS, publicación | Terminado (enero de 2027) |
-| 2. Lectura con Claude | Detectar personajes y escenas (Edge Function) | Pendiente |
+| 2. Lectura con Claude | Detectar personajes y escenas (Edge Function) | Construido; falta desplegar y probar con Claude real |
 | 3. Voces | Réplica con voz natural (ElevenLabs, Edge Function) | Pendiente |
 | 4. Ensayo con micro | Escuchar al actor y darle el pie | Pendiente |
 | 5. Self-tape | Grabación | Pendiente |
@@ -26,7 +26,38 @@ No adelantar trabajo de un bloque futuro ni dejar botones que no funcionen.
 - Supabase: Auth (email y contraseña, sin registro), Postgres y Storage.
 - `src/lib`: cliente, fechas, validación, errores y URL firmada.
 - `src/datos`: todo el acceso a Supabase. Las pantallas no lo llaman directamente, salvo Auth.
+- `supabase/functions/analizar-separata`: Edge Function (Deno). `index.ts` solo conecta
+  piezas; la lógica está en módulos sin Deno, probados con Vitest.
+- `pruebas/`: escenas inventadas, creación de PDF al vuelo y prueba real.
 - `src/pantallas` y `src/componentes`: interfaz. `src/estilos.css`: un solo color de acento.
+
+### REGLA CLAVE: qué dice la app en voz alta
+
+`lineasQueDiceLaApp()` en `src/lib/replicas.ts` es la ÚNICA función que lo decide. Los
+bloques 3 y 4 tienen que pasar por ella. Solo diálogos de otros personajes: nunca
+acotaciones, ni mis frases (tampoco las que digo a la vez que otros), ni frases sin
+personaje asignado. Sin personaje elegido no dice nada. De cada línea se lee `texto`;
+`acotacion` nunca se pronuncia.
+
+### Análisis con Claude
+
+1. La función exige sesión y que el usuario sea `USUARIO_PERMITIDO_ID`, antes de nada más.
+2. `reservar_analisis()` marca la separata en un solo UPDATE: dos toques no pagan dos veces.
+3. Responde 202 y sigue con `EdgeRuntime.waitUntil`. La app consulta cada 3 segundos.
+4. Claude (`claude-sonnet-5-6`, esfuerzo bajo, salida estructurada) recibe la separata como
+   documento, aparte de las instrucciones. `validar.ts` vuelve a comprobarlo todo.
+5. En texto pegado, cada diálogo tiene que estar en el original, y se guarda copiado de
+   él (`literal.ts`). En PDF no hay texto con el que comparar.
+6. `guardar_analisis()` guarda todo o nada. Si falla, se conserva lo anterior.
+
+- **Dos intentos como máximo.** El proceso gratuito vive 150 s desde que arranca. Si el
+  segundo no cabe, queda `analisis_reintentar` y la app lo relanza en otra llamada.
+- **Atascos:** `liberar_analisis_atascados()` da por fallido lo que lleve más de 3 minutos.
+- **Gasto:** tabla `analisis`, una fila por intento, con tokens y coste. Nunca texto.
+  Se conserva al borrar la separata. Si se corta por tiempo, los tokens de salida salen a 0.
+- Una acotación a mitad de réplica la divide en dos líneas del mismo personaje.
+  `(V.O.)` es acotación de la frase; `(CONT.)` se descarta.
+- La función usa la sesión del usuario y RLS, nunca `service_role`.
 
 ### Decisiones que no se ven a simple vista
 
@@ -48,17 +79,22 @@ No adelantar trabajo de un bloque futuro ni dejar botones que no funcionen.
 
 Migraciones en `supabase/migrations`. Una migración ya aplicada no se edita: se crea otra.
 
-**IMPORTANTE, antes del primer `supabase db push` (bloque 2):** la migración
-`20270101120000_separatas.sql` se pega a mano en el SQL Editor, así que no consta
-en el historial de Supabase. Al conectar la CLI hay que marcarla como aplicada
-para que no intente ejecutarla otra vez:
+La `20270101120000_separatas.sql` se ejecutó a mano en el SQL Editor y después se marcó
+como aplicada con la CLI. En la CLI 3, `migration` y `db push` actúan **en local** si no
+llevan `--remote`:
 
 ```sh
-supabase link --project-ref <ref>
-supabase migration repair 20270101120000 --status applied
-supabase migration list        # debe salir en local y en remoto
-supabase db push --dry-run     # no debe incluirla
+npx supabase login                 # lo hace el usuario, en su terminal
+npx supabase link --project-ref <ref>
+npx supabase migration repair 20270101120000 --status applied --remote   # ya hecho, una vez
+npx supabase migration list --remote
+npx supabase db push --remote --dry-run
+npx supabase db push --remote
+npx supabase functions deploy analizar-separata --use-api
+npx supabase secrets list          # solo nombres; nunca mostrar valores
 ```
+
+Orden al publicar: migración, función y, al final, push a `main`.
 
 ## Seguridad
 
@@ -85,6 +121,7 @@ npm run tipos                # TypeScript
 npm test                     # tests, incluida la migración con RLS en PGlite
 npm run comprobar            # tipos + tests
 npm run build                # necesita las dos variables
+npm run probar:real          # GASTA SALDO (tope 2 $): escenas inventadas contra Supabase y Claude reales
 ```
 
 Node 22.22 o superior. Al hacer push a `main`, `.github/workflows/deploy.yml`

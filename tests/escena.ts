@@ -33,6 +33,12 @@ export function separata(cambios: Partial<Separata> = {}): Separata {
     mensaje_error: null,
     creada_en: '2027-01-01T10:00:00Z',
     actualizada_en: '2027-01-01T10:00:00Z',
+    mi_personaje_id: null,
+    resumen: null,
+    analisis_id: null,
+    analisis_iniciado_en: null,
+    analisis_intento: 0,
+    analisis_reintentar: false,
     ...cambios,
   }
 }

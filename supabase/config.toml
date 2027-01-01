@@ -1,0 +1,11 @@
+project_id = "replica"
+
+[db]
+major_version = 17
+
+[functions.analizar-separata]
+enabled = true
+# La plataforma rechaza peticiones sin sesión; la función lo vuelve a comprobar.
+verify_jwt = true
+import_map = "./functions/analizar-separata/deno.json"
+entrypoint = "./functions/analizar-separata/index.ts"

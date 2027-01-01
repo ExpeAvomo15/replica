@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
+import { Analisis } from '../componentes/Analisis'
 import { DialogoBorrar } from '../componentes/DialogoBorrar'
+import { ElegirPersonaje } from '../componentes/ElegirPersonaje'
 import { EtiquetaEstado } from '../componentes/Estado'
+import { VistaEscena } from '../componentes/VistaEscena'
+import { liberarAtascados, obtenerEscena, pedirAnalisis } from '../datos/escena'
 import { obtenerSeparata } from '../datos/separatas'
-import type { Separata } from '../datos/tipos'
+import type { Escena, Separata } from '../datos/tipos'
 import { explicarError } from '../lib/errores'
 import { describirPlazo, estaVencida, fechaCorta, hoyLocal } from '../lib/fechas'
 import { usarUrlPdf } from '../lib/usarUrlPdf'
 
 const ES_UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const CONSULTA_MS = 3000
 
 export function Detalle() {
   const { id = '' } = useParams()
@@ -22,16 +27,59 @@ function DetalleDe({ id }: { id: string }) {
   const [borrando, setBorrando] = useState(false)
   const hoy = hoyLocal()
 
+  const [escena, setEscena] = useState<Escena | null>(null)
+  /** Solo se relanza solo un análisis que se ha visto empezar aquí. */
+  const siguiendo = useRef(false)
+
+  const recargar = useCallback(async () => {
+    if (!ES_UUID.test(id)) return setSeparata(null)
+    const [nueva, nuevaEscena] = await Promise.all([obtenerSeparata(id), obtenerEscena(id)])
+    setSeparata(nueva)
+    setEscena(nuevaEscena)
+  }, [id])
+
   const cargar = useCallback(async () => {
     setError('')
     try {
-      setSeparata(ES_UUID.test(id) ? await obtenerSeparata(id) : null)
+      await liberarAtascados()
+      await recargar()
     } catch (e) {
       setError(explicarError(e, 'No se ha podido abrir la separata.'))
     }
-  }, [id])
+  }, [recargar])
 
   useEffect(() => void cargar(), [cargar])
+
+  const procesando = separata?.estado === 'procesando'
+  useEffect(() => {
+    if (!procesando) return
+    siguiendo.current = true
+    let consultando = false
+    const reloj = setInterval(() => {
+      if (consultando) return
+      consultando = true
+      // Sin conexión se vuelve a probar en la siguiente vuelta.
+      liberarAtascados()
+        .then(recargar)
+        .catch(() => {})
+        .finally(() => {
+          consultando = false
+        })
+    }, CONSULTA_MS)
+    return () => clearInterval(reloj)
+  }, [procesando, recargar])
+
+  // El segundo y último intento, cuando no cupo en la primera llamada.
+  const relanzar = separata?.estado === 'error' && separata.analisis_reintentar
+  useEffect(() => {
+    if (!relanzar || !siguiendo.current) return
+    siguiendo.current = false
+    pedirAnalisis(id, true)
+      .then(recargar)
+      .catch(() => {}) // se queda el error del primer intento, con su botón
+  }, [relanzar, id, recargar])
+
+  const hayEscena = escena !== null && escena.lineas.length > 0
 
   return (
     <main className="pantalla">
@@ -65,22 +113,46 @@ function DetalleDe({ id }: { id: string }) {
               {estaVencida(separata.fecha_limite, hoy) && <span className="etiqueta">Vencida</span>}
               <EtiquetaEstado estado={separata.estado} />
             </p>
-            {separata.mensaje_error && <p className="error">{separata.mensaje_error}</p>}
           </header>
+
+          <Analisis separata={separata} hayEscena={hayEscena} recargar={recargar} />
 
           <section>
             <h2>Original</h2>
             {separata.ruta_archivo ? (
               <EnlacePdf ruta={separata.ruta_archivo} />
+            ) : hayEscena ? (
+              <details>
+                <summary>Ver el texto pegado</summary>
+                <p className="escena">{separata.texto_original}</p>
+              </details>
             ) : (
               <p className="escena">{separata.texto_original}</p>
             )}
           </section>
 
-          <section>
-            <h2>Personajes</h2>
-            <p className="hueco">Todavía no se han detectado los personajes de esta escena.</p>
-          </section>
+          {hayEscena && !procesando && (
+            <>
+              {separata.resumen && (
+                <section>
+                  <h2>Situación</h2>
+                  <p>{separata.resumen}</p>
+                </section>
+              )}
+              <ElegirPersonaje
+                separataId={id}
+                escena={escena}
+                miPersonajeId={separata.mi_personaje_id}
+                recargar={recargar}
+              />
+              <VistaEscena
+                separataId={id}
+                escena={escena}
+                miPersonajeId={separata.mi_personaje_id}
+                recargar={recargar}
+              />
+            </>
+          )}
 
           <button type="button" className="boton" onClick={() => setBorrando(true)}>
             Borrar separata

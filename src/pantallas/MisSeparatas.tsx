@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { DialogoBorrar } from '../componentes/DialogoBorrar'
 import { EtiquetaEstado } from '../componentes/Estado'
+import { liberarAtascados } from '../datos/escena'
 import { limpiarPendientes, listarSeparatas } from '../datos/separatas'
 import type { SeparataResumen } from '../datos/tipos'
 import { supabase } from '../lib/cliente'
@@ -17,6 +18,7 @@ export function MisSeparatas({ userId }: { userId: string }) {
   const cargar = useCallback(async () => {
     setError('')
     try {
+      await liberarAtascados()
       setLista(await listarSeparatas())
     } catch (e) {
       setError(explicarError(e, 'No se han podido cargar tus separatas.'))
