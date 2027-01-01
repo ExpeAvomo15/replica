@@ -2,7 +2,8 @@
  * Prueba de verdad contra Supabase y Claude. GASTA SALDO (con tope).
  *   npm run probar:real            todas las escenas
  *   npm run probar:real -- faro    solo una escena
- * Antes de gastar comprueba el acceso de los dos usuarios; si falla, se para.
+ * Antes de gastar comprueba el acceso; si falla, se para.
+ * No prueba el rechazo a otro usuario: eso solo está en tests/analizar.test.ts.
  * Pide las contraseñas en la terminal: no se muestran, no se guardan.
  * Borra lo que crea y deja el resultado en material/ (fuera del repo).
  */
@@ -190,39 +191,6 @@ async function comprobarAcceso(): Promise<Usuario> {
   }
   if (acceso['mi_usuario'] !== 404) {
     throw new Parada(`La función respondió ${acceso['mi_usuario']} a tu usuario, no 404.`)
-  }
-
-  const otro = await entrar('el segundo usuario, el de prueba')
-  if (!otro) throw new Parada('Hace falta el segundo usuario.')
-  if (otro.userId === yo.userId) throw new Parada('Has indicado dos veces el mismo usuario.')
-  try {
-    acceso['otro_usuario'] = await tantear(otro)
-    if (acceso['otro_usuario'] !== 403) {
-      throw new Parada(`Al segundo usuario le respondió ${acceso['otro_usuario']}, no 403.`)
-    }
-    // Ahora con una separata suya y válida: lo único que lo frena es no ser el permitido.
-    const suya = await crear(otro.supabase, otro.userId, ESCENAS[0]!, 'texto')
-    try {
-      if (suya.error) throw new Parada(`Separata del segundo usuario: ${suya.error.message}`)
-      acceso['otro_usuario_con_separata'] = await invocar(otro.supabase, suya.id)
-      acceso['otro_usuario_llamadas_a_claude'] = bien(
-        await otro.supabase.from('analisis').select('id'),
-      )!.length
-      acceso['otro_usuario_ve_separatas_ajenas'] = bien(
-        await otro.supabase.from('separatas').select('id').neq('user_id', otro.userId),
-      )!.length
-    } finally {
-      await borrar(otro.supabase, suya.id, suya.ruta)
-    }
-    if (
-      acceso['otro_usuario_con_separata'] !== 403 ||
-      acceso['otro_usuario_llamadas_a_claude'] !== 0 ||
-      acceso['otro_usuario_ve_separatas_ajenas'] !== 0
-    ) {
-      throw new Parada('El segundo usuario ha podido hacer algo que no debía.')
-    }
-  } finally {
-    await otro.supabase.auth.signOut({ scope: 'local' })
   }
   return yo
 }

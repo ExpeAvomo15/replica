@@ -12,7 +12,7 @@ Interfaz en español, pensada primero para móvil.
 | Bloque | Qué incluye | Estado |
 | --- | --- | --- |
 | 1. Cimientos | Login, separatas, Storage, RLS, publicación | Terminado (enero de 2027) |
-| 2. Lectura con Claude | Detectar personajes y escenas (Edge Function) | Construido; falta desplegar y probar con Claude real |
+| 2. Lectura con Claude | Detectar personajes y escenas (Edge Function) | Publicado (enero de 2027); falta probar la lectura con Claude real |
 | 3. Voces | Réplica con voz natural (ElevenLabs, Edge Function) | Pendiente |
 | 4. Ensayo con micro | Escuchar al actor y darle el pie | Pendiente |
 | 5. Self-tape | Grabación | Pendiente |
@@ -106,7 +106,11 @@ Orden al publicar: migración, función y, al final, push a `main`.
 - Secreto `USUARIO_PERMITIDO_ID` (ya creado en Supabase): el único usuario que podrá
   usar las Edge Functions. La función verifica primero la sesión y después compara
   el usuario con ese valor. El valor nunca se escribe en el repo.
-- El registro de usuarios nuevos está desactivado en Supabase y debe seguir así.
+- El rechazo a otro usuario con sesión (403) **solo está probado en simulación**, en
+  `tests/analizar.test.ts`. En Supabase real solo se ha comprobado el 401 sin sesión.
+  No quitar la comprobación de `USUARIO_PERMITIDO_ID` de la función.
+- El registro de usuarios nuevos está desactivado en Supabase y **debe seguir cerrado**:
+  es la otra barrera que impide que alguien gaste el saldo.
 - RLS en toda tabla y política en todo bucket: cada usuario accede solo a lo suyo.
 - Pruebas siempre con escenas inventadas (`tests/escena.ts`).
 - Revisar la lista de archivos antes de cada push.
