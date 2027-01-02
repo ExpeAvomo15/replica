@@ -1,12 +1,14 @@
-import type { Dicho, Locutor } from './locutor'
+import type { Audio } from '../datos/tipos'
+import { sePronuncia } from '../lib/replicas'
+import type { Altavoz } from './altavoz'
 import type { Micro } from './micro'
 import { DetectorTurno } from './turno'
 
 export interface Turno {
   lineaId: string
   texto: string
-  /** Lo que dice la app; null si me toca a mí. */
-  app: Dicho | null
+  /** Mi grabación, tras un silencio; null si me toca a mí. Sin audio, solo calla. */
+  app: { audio: Audio | null; pausaMs: number } | null
 }
 export type Fase = 'app' | 'yo' | 'pausa' | 'fin'
 export interface Situacion {
@@ -22,7 +24,6 @@ const SILENCIO_MS = 900
 const ECO_MS = 250
 const MUESTRA_MS = 50
 
-const sePronuncia = (texto: string) => /[\p{L}\p{N}]/u.test(texto)
 const dormir = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 /** Lleva la escena de principio a fin. Cada orden nueva deja sin efecto la anterior. */
@@ -33,7 +34,7 @@ export class Motor {
 
   constructor(
     private readonly turnos: readonly Turno[],
-    private readonly locutor: Pick<Locutor, 'reproducir' | 'detener'>,
+    private readonly altavoz: Pick<Altavoz, 'reproducir' | 'detener'>,
     private readonly micro: Pick<Micro, 'escuchar' | 'volumen' | 'despertar'> | null,
     private readonly esperaMs: () => number,
     private readonly avisar: (s: Situacion) => void,
@@ -45,7 +46,7 @@ export class Motor {
 
   private parar(): number {
     this.orden++
-    this.locutor.detener()
+    this.altavoz.detener()
     this.micro?.escuchar(false)
     return this.orden
   }
@@ -63,10 +64,10 @@ export class Motor {
         await dormir(Math.max(seguida ? ENTRE_REPLICAS_MS : 0, turno.app.pausaMs))
         if (!vigente()) return
         try {
-          if (sePronuncia(turno.app.texto)) await this.locutor.reproducir(turno.app)
+          if (turno.app.audio) await this.altavoz.reproducir(turno.app.audio)
           else await dormir(SILENCIO_MS)
         } catch {
-          if (vigente()) this.pausar('No se ha podido decir la réplica. Toca Seguir o cambia la voz.')
+          if (vigente()) this.pausar('La grabación no ha podido sonar. Toca Seguir.')
           return
         }
         if (!vigente()) return

@@ -2,27 +2,25 @@ import Anthropic from '@anthropic-ai/sdk'
 import { describe, expect, it, vi } from 'vitest'
 import { compararReplicas, ESCENAS, textoPegado } from '../pruebas/escenas.ts'
 import { analizar } from '../supabase/functions/analizar-separata/analizar.ts'
-import type { Dependencias, RegistroIntento } from '../supabase/functions/analizar-separata/analizar.ts'
+import type { Dependencias } from '../supabase/functions/analizar-separata/analizar.ts'
 import { crearLlamada } from '../supabase/functions/analizar-separata/claude.ts'
 import type { Documento, RespuestaClaude } from '../supabase/functions/analizar-separata/claude.ts'
 import type { Escena } from '../supabase/functions/analizar-separata/esquema.ts'
 import { crearBuscador } from '../supabase/functions/analizar-separata/literal.ts'
 import { autorizar, leerPeticion } from '../supabase/functions/analizar-separata/peticion.ts'
 import { quitarMarcas, validarEscena } from '../supabase/functions/analizar-separata/validar.ts'
-import { ANA, ID, LEO } from './escena'
+import { responderConLatido } from '../supabase/functions/analizar-separata/respuesta.ts'
+import { ANA, LEO, pdfDePrueba } from './escena'
 
-const persona = (nombre: string) => ({
-  nombre, sexo: 'sin determinar' as const, edad: null, caracter: null, relacion: null, acento: null,
-})
+const persona = (nombre: string) => ({ nombre })
 
 /** La respuesta perfecta de Claude para una escena de prueba. */
 function respuestaIdeal(e = ESCENAS[0]!): Escena {
   const nombres = [...new Set(e.replicas.flatMap((r) => r[0]))]
   return {
-    resumen: 'Resumen.',
     personajes: nombres.map(persona),
     lineas: e.replicas.map(([quien, texto, acotacion]) => ({
-      tipo: 'dialogo', personajes: quien.map((q) => nombres.indexOf(q)), texto, acotacion, ritmo: 'normal', pausa: 'ninguna',
+      tipo: 'dialogo', personajes: quien.map((q) => nombres.indexOf(q)), texto, acotacion, pausa: 'ninguna',
     })),
   }
 }
@@ -72,12 +70,11 @@ describe('validación', () => {
     expect(quitarMarcas('CARLOS (PADRE)')).toBe('CARLOS (PADRE)')
     const escena = validarEscena(
       {
-        resumen: '',
         personajes: [persona('CARLOS'), persona('EVA'), persona('Carlos (V.O.)')],
         lineas: [
-          { tipo: 'dialogo', personajes: [2, 0], texto: 'Hola', acotacion: null, ritmo: 'lento', pausa: 'larga' },
-          { tipo: 'dialogo', personajes: [1], texto: 'Adiós', acotacion: null, ritmo: 'normal', pausa: 'ninguna' },
-          { tipo: 'acotacion', personajes: [1], texto: 'Sale.', acotacion: '(x)', ritmo: 'rapido', pausa: 'corta' },
+          { tipo: 'dialogo', personajes: [2, 0], texto: 'Hola', acotacion: null, pausa: 'larga' },
+          { tipo: 'dialogo', personajes: [1], texto: 'Adiós', acotacion: null, pausa: 'ninguna' },
+          { tipo: 'acotacion', personajes: [1], texto: 'Sale.', acotacion: '(x)', pausa: 'corta' },
         ],
       },
       null,
@@ -85,9 +82,7 @@ describe('validación', () => {
     expect(escena.personajes.map((p) => p.nombre)).toEqual(['CARLOS', 'EVA'])
     expect(escena.lineas.map((l) => l.personajes)).toEqual([[0], [1], []])
     expect(escena.lineas[2]!.acotacion).toBeNull()
-    expect(escena.lineas.map((l) => [l.ritmo, l.pausa])).toEqual([
-      ['lento', 'larga'], ['normal', 'ninguna'], ['normal', 'ninguna'],
-    ])
+    expect(escena.lineas.map((l) => l.pausa)).toEqual(['larga', 'ninguna', 'ninguna'])
   })
 
   it('rechaza lo que no cumple el esquema', () => {
@@ -95,7 +90,7 @@ describe('validación', () => {
     const malas: unknown[] = [
       null,
       {},
-      { ...ideal, personajes: [{ ...ideal.personajes[0], sexo: 'varón' }] },
+      { ...ideal, personajes: [{ nombre: 3 }] },
       { ...ideal, lineas: [{ ...ideal.lineas[0], personajes: [7] }] },
       { ...ideal, lineas: [{ ...ideal.lineas[0], texto: '  ' }] },
     ]
@@ -119,82 +114,95 @@ describe('intentos', () => {
     { primero = 1 as 1 | 2, tarda = 10_000, limite = 140_000, cambios = {} as Partial<Dependencias> } = {},
   ) {
     let reloj = 0
-    const registros: RegistroIntento[] = []
-    const d = {
-      limite,
-      ahora: () => reloj,
-      leerDocumento: vi.fn(async (): Promise<Documento> => ({ tipo: 'texto', texto: TEXTO })),
-      llamar: vi.fn(async () => {
-        reloj += tarda
-        return respuestas.shift()!
-      }),
-      guardar: vi.fn(async () => {}),
-      fallar: vi.fn(async () => {}),
-      registrar: vi.fn(async (r: RegistroIntento) => void registros.push(r)),
-      ...cambios,
-    }
-    await analizar(primero, d)
-    return { ...d, registros }
+    const llamar = vi.fn(async () => {
+      reloj += tarda
+      return respuestas.shift()!
+    })
+    const documento: Documento = { tipo: 'texto', texto: TEXTO }
+    const r = await analizar(documento, primero, { limite, ahora: () => reloj, llamar, ...cambios })
+    return { r, llamar }
   }
 
-  it('a la primera: guarda y registra los tokens', async () => {
-    const r = await probar([ok])
-    expect(r.guardar).toHaveBeenCalledOnce()
-    expect(r.fallar).not.toHaveBeenCalled()
-    expect(r.registros).toEqual([
-      { intento: 1, resultado: 'bien', tokensEntrada: 10, tokensSalida: 20, duracionMs: 10_000 },
+  it('a la primera: devuelve la escena y lo gastado, solo en números', async () => {
+    const { r } = await probar([ok])
+    expect(r).toMatchObject({ escena: { lineas: expect.any(Array) } })
+    expect(r.intentos).toEqual([
+      { intento: 1, resultado: 'bien', tokensEntrada: 10, tokensSalida: 20, costeUsd: 0.00022, duracionMs: 10_000 },
     ])
   })
 
   it.each(['cortada', 'esquema', 'servicio'] as const)('%s: un reintento y a salvo', async (f) => {
-    const r = await probar([mal(f), ok])
-    expect(r.llamar).toHaveBeenCalledTimes(2)
-    expect(r.guardar).toHaveBeenCalledOnce()
+    const { r, llamar } = await probar([mal(f), ok])
+    expect(llamar).toHaveBeenCalledTimes(2)
+    expect(r).toHaveProperty('escena')
   })
 
-  it('no literal dos veces: error claro, sin tercer intento ni guardado', async () => {
+  it('no literal dos veces: error claro, sin tercer intento', async () => {
     const inventada = { ...ok, escena: respuestaIdeal(ESCENAS[1]) }
-    const r = await probar([inventada, inventada, ok])
-    expect(r.llamar).toHaveBeenCalledTimes(2)
-    expect(r.guardar).not.toHaveBeenCalled()
-    expect(r.fallar).toHaveBeenCalledWith(expect.stringContaining('tal cual'), false)
+    const { r, llamar } = await probar([inventada, inventada, ok])
+    expect(llamar).toHaveBeenCalledTimes(2)
+    expect(r).toMatchObject({ mensaje: expect.stringContaining('tal cual'), reintentar: false })
   })
 
   it.each(['rechazada', 'pdf_ilegible', 'configuracion'] as const)('%s: no repite', async (f) => {
-    const r = await probar([mal(f)])
-    expect(r.llamar).toHaveBeenCalledOnce()
-    expect(r.fallar).toHaveBeenCalledWith(expect.any(String), false)
+    const { r, llamar } = await probar([mal(f)])
+    expect(llamar).toHaveBeenCalledOnce()
+    expect(r).toMatchObject({ reintentar: false })
   })
 
   it('sin tiempo para repetir aquí, pide a la app que lo relance; el segundo es el último', async () => {
-    const r = await probar([mal('esquema')], { tarda: 90_000 })
-    expect(r.llamar).toHaveBeenCalledOnce()
-    expect(r.fallar).toHaveBeenCalledWith(expect.any(String), true)
-    const s = await probar([mal('esquema')], { primero: 2 })
-    expect(s.llamar).toHaveBeenCalledOnce()
-    expect(s.fallar).toHaveBeenCalledWith(expect.any(String), false)
+    const uno = await probar([mal('esquema')], { tarda: 90_000 })
+    expect(uno.llamar).toHaveBeenCalledOnce()
+    expect(uno.r).toMatchObject({ reintentar: true })
+    const dos = await probar([mal('esquema')], { primero: 2 })
+    expect(dos.llamar).toHaveBeenCalledOnce()
+    expect(dos.r).toMatchObject({ reintentar: false })
   })
 
   it('si empezó con el proceso a medio gastar, el tiempo agotado se relanza', async () => {
-    const r = await probar([mal('tiempo')], { limite: 80_000, tarda: 80_000 })
-    expect(r.fallar).toHaveBeenCalledWith(expect.any(String), true)
-    const s = await probar([ok], { limite: 20_000 })
-    expect(s.llamar).not.toHaveBeenCalled()
-    expect(s.fallar).toHaveBeenCalledWith(expect.any(String), true)
+    const uno = await probar([mal('tiempo')], { limite: 80_000, tarda: 80_000 })
+    expect(uno.r).toMatchObject({ reintentar: true })
+    const dos = await probar([ok], { limite: 20_000 })
+    expect(dos.llamar).not.toHaveBeenCalled()
+    expect(dos.r).toMatchObject({ reintentar: true })
   })
 
   it('si no cabe ni con la ventana entera, avisa de que es larga y no gasta más', async () => {
-    const r = await probar([mal('tiempo')], { tarda: 140_000 })
-    expect(r.fallar).toHaveBeenCalledWith(expect.stringContaining('demasiado larga'), false)
+    const { r } = await probar([mal('tiempo')], { tarda: 140_000 })
+    expect(r).toMatchObject({ mensaje: expect.stringContaining('demasiado larga'), reintentar: false })
   })
 
-  it('si no se puede guardar o leer, queda en error y no colgado', async () => {
-    const error = async () => Promise.reject(new Error('x'))
-    const r = await probar([ok], { cambios: { guardar: vi.fn(error) } })
-    expect(r.fallar).toHaveBeenCalledWith(expect.stringContaining('guardar'), false)
-    const s = await probar([ok], { cambios: { leerDocumento: vi.fn(error) } })
-    expect(s.llamar).not.toHaveBeenCalled()
-    expect(s.fallar).toHaveBeenCalledOnce()
+  it('si la app deja de esperar, no paga otro intento', async () => {
+    const { llamar } = await probar([mal('servicio'), ok], { cambios: { cancelado: AbortSignal.abort() } })
+    expect(llamar).toHaveBeenCalledOnce()
+  })
+})
+
+describe('respuesta', () => {
+  it('manda latidos mientras espera y el JSON se lee igual', async () => {
+    vi.useFakeTimers()
+    try {
+      let acabar!: (v: unknown) => void
+      const r = responderConLatido(new Promise((f) => (acabar = f)), { x: '1' }, () => {})
+      await vi.advanceTimersByTimeAsync(12_000)
+      acabar({ escena: 'á' })
+      const texto = await r.text()
+      expect(texto).toBe('   {"escena":"á"}')
+      expect(JSON.parse(texto)).toEqual({ escena: 'á' })
+      expect(r.headers.get('cache-control')).toBe('no-store')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('si la app se va, cancela la llamada a Claude', async () => {
+    const cancelar = vi.fn()
+    await responderConLatido(new Promise(() => {}), {}, cancelar).body!.cancel()
+    expect(cancelar).toHaveBeenCalledOnce()
+  })
+  it('un fallo inesperado se explica sin detalles', async () => {
+    const r = responderConLatido(Promise.reject(new Error('texto del guion')), {}, () => {})
+    expect(await r.json()).toEqual({ mensaje: expect.any(String), reintentar: false, intentos: [] })
   })
 })
 
@@ -273,11 +281,21 @@ describe('acceso', () => {
       await expect(autorizar('Bearer ana', vacio, leer)).rejects.toMatchObject({ estado: 403 })
     }
   })
-  it('exige un identificador válido', async () => {
-    const pedir = (cuerpo: string) =>
-      leerPeticion(new Request('https://x.test', { method: 'POST', body: cuerpo }))
-    await expect(pedir('{}')).rejects.toMatchObject({ estado: 400 })
-    await expect(pedir('no json')).rejects.toMatchObject({ estado: 400 })
-    expect(await pedir(JSON.stringify({ separata_id: ID }))).toEqual({ separataId: ID, reintento: false })
+  it('lee el guion de la propia petición', async () => {
+    const pedir = (campos: Record<string, string | File>) => {
+      const body = new FormData()
+      for (const [c, v] of Object.entries(campos)) body.set(c, v)
+      return leerPeticion(new Request('https://x.test', { method: 'POST', body }))
+    }
+    expect(await pedir({ texto: 'Hola' })).toEqual({ documento: { tipo: 'texto', texto: 'Hola' }, intento: 1 })
+    const pdf = await pedir({ pdf: pdfDePrueba(), intento: '2' })
+    expect(pdf).toMatchObject({ documento: { tipo: 'pdf', base64: expect.stringMatching(/^JVBERi/) }, intento: 2 })
+    await expect(pedir({})).rejects.toMatchObject({ estado: 400 })
+    await expect(pedir({ texto: ' ' })).rejects.toMatchObject({ estado: 400 })
+    await expect(pedir({ texto: 'x'.repeat(200_001) })).rejects.toMatchObject({ estado: 413 })
+    const grande = new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'x.pdf')
+    await expect(pedir({ pdf: grande })).rejects.toMatchObject({ estado: 413 })
+    const suelta = new Request('https://x.test', { method: 'POST', body: '{"separata_id":"x"}' })
+    await expect(leerPeticion(suelta)).rejects.toMatchObject({ estado: 400 })
   })
 })

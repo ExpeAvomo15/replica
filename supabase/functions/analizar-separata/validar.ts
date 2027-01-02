@@ -31,13 +31,13 @@ const recortar = (texto: string | null, max: number) => texto?.trim().slice(0, m
 
 /**
  * Comprueba la respuesta aunque venga de una salida estructurada y la deja
- * lista para guardar. `original` solo existe en texto pegado: entonces cada
- * diálogo tiene que estar en él, y se guarda copiado del propio original.
+ * lista para usar. `original` solo existe en texto pegado: entonces cada
+ * diálogo tiene que estar en él, y se devuelve copiado del propio original.
  */
 export function validarEscena(respuesta: unknown, original: string | null): Escena {
   const leida = EscenaSchema.safeParse(respuesta)
   if (!leida.success) throw new EscenaNoValida('esquema')
-  const { personajes, lineas, resumen } = leida.data
+  const { personajes, lineas } = leida.data
 
   if (!lineas.some((l) => l.tipo === 'dialogo')) throw new EscenaNoValida('sin_dialogo')
   if (personajes.length > MAX_PERSONAJES || lineas.length > MAX_LINEAS) {
@@ -51,16 +51,7 @@ export function validarEscena(respuesta: unknown, original: string | null): Esce
     if (!nombre || nombre.length > 200) throw new EscenaNoValida('esquema')
     const ya = unicos.findIndex((u) => clave(u.nombre) === clave(nombre))
     if (ya !== -1) return ya
-    return (
-      unicos.push({
-        nombre,
-        sexo: p.sexo,
-        edad: recortar(p.edad, 200),
-        caracter: recortar(p.caracter, 2000),
-        relacion: recortar(p.relacion, 2000),
-        acento: recortar(p.acento, 200),
-      }) - 1
-    )
+    return unicos.push({ nombre }) - 1
   })
 
   const buscar = original === null ? null : crearBuscador(original)
@@ -80,10 +71,9 @@ export function validarEscena(respuesta: unknown, original: string | null): Esce
       personajes: esDialogo ? [...new Set(quienes)] : [],
       acotacion: esDialogo ? recortar(l.acotacion, 2000) : null,
       texto: literal ?? texto,
-      ritmo: esDialogo ? l.ritmo : 'normal',
       pausa: esDialogo ? l.pausa : 'ninguna',
     }
   })
 
-  return { personajes: unicos, lineas: limpias, resumen: resumen.trim().slice(0, 4000) }
+  return { personajes: unicos, lineas: limpias }
 }

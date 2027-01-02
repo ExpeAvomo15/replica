@@ -21,11 +21,13 @@ const SUPABASE = `
   alter default privileges in schema public grant all on tables to anon, authenticated;
   insert into auth.users values ('${ANA}'), ('${LEO}');`
 
-export async function crearBaseDeDatos() {
+/** `hasta`: para antes de esa migración, para probarla aparte. */
+export async function crearBaseDeDatos(hasta = '') {
   const db = await PGlite.create()
   await db.exec(SUPABASE)
   const carpeta = 'supabase/migrations'
   for (const archivo of readdirSync(carpeta).sort()) {
+    if (hasta && archivo.startsWith(hasta)) break
     await db.exec(readFileSync(`${carpeta}/${archivo}`, 'utf8'))
   }
 

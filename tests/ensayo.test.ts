@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Dicho } from '../src/ensayo/locutor'
+import type { Audio } from '../src/datos/tipos'
 import { Motor } from '../src/ensayo/motor'
 import type { Situacion, Turno } from '../src/ensayo/motor'
 import { DetectorTurno } from '../src/ensayo/turno'
@@ -55,14 +55,16 @@ describe('detector de turno', () => {
 describe('motor', () => {
   beforeEach(() => void vi.useFakeTimers())
   afterEach(() => void vi.useRealTimers())
-  const suena = (voz: string, texto = 'Hola', pausaMs = 0): Dicho => ({
-    voz, texto, pausaMs, velocidad: 1, tono: 1,
+  /** La longitud de la grabación dice cuál es. */
+  const NOMBRES = ['', 'ana', 'leo', 'ana2']
+  const suena = (voz: string, pausaMs = 0) => ({
+    audio: { muestras: new Int16Array(NOMBRES.indexOf(voz)), frecuencia: 48_000 }, pausaMs,
   })
   const ESCENA: Turno[] = [
     { lineaId: '1', texto: 'Hola', app: suena('ana') },
     { lineaId: '2', texto: 'Buenas', app: suena('leo') },
     { lineaId: '3', texto: 'No.', app: null },
-    { lineaId: '4', texto: '...', app: suena('nadie', '...') },
+    { lineaId: '4', texto: '...', app: { audio: null, pausaMs: 0 } },
     { lineaId: '5', texto: 'Ya.', app: suena('ana2') },
   ]
   function montar({ conMicro = true, turnos = ESCENA } = {}) {
@@ -72,10 +74,10 @@ describe('motor', () => {
     let escuchando = false
     let volumen = SALA
     let cortar = () => {}
-    const locutor = {
-      reproducir: vi.fn(async ({ voz }: Dicho) => {
+    const altavoz = {
+      reproducir: vi.fn(async ({ muestras }: Audio) => {
         expect(escuchando).toBe(false)
-        pasos.push(voz)
+        pasos.push(NOMBRES[muestras.length]!)
         sonando = true
         const entero = await new Promise<boolean>((r) => {
           cortar = () => r(false)
@@ -94,9 +96,9 @@ describe('motor', () => {
       volumen: () => volumen,
       despertar: () => {},
     }
-    const motor = new Motor(turnos, locutor, conMicro ? micro : null, () => 800, (s) => historia.push(s))
+    const motor = new Motor(turnos, altavoz, conMicro ? micro : null, () => 800, (s) => historia.push(s))
     return {
-      motor, locutor, pasos, ahora: () => historia.at(-1)!,
+      motor, altavoz, pasos, ahora: () => historia.at(-1)!,
       hablar: async (ms: number) => {
         volumen = VOZ
         await vi.advanceTimersByTimeAsync(ms)
@@ -122,7 +124,7 @@ describe('motor', () => {
     expect(m.ahora()).toMatchObject({ indice: 5, fase: 'fin' })
   })
   it('respeta la pausa antes de hablar', async () => {
-    const m = montar({ turnos: [{ lineaId: '1', texto: 'Ya.', app: suena('ana', 'Ya.', 1000) }] })
+    const m = montar({ turnos: [{ lineaId: '1', texto: 'Ya.', app: suena('ana', 1000) }] })
     void m.motor.ir(0)
     await pasa(900)
     expect(m.pasos).toEqual([])
@@ -163,7 +165,7 @@ describe('motor', () => {
   })
   it('si no puede sonar, se para y lo dice', async () => {
     const m = montar()
-    m.locutor.reproducir.mockRejectedValueOnce(new Error('x'))
+    m.altavoz.reproducir.mockRejectedValueOnce(new Error('x'))
     void m.motor.ir(0)
     await pasa(100)
     expect(m.ahora()).toMatchObject({ indice: 0, fase: 'pausa', aviso: expect.stringContaining('Seguir') })

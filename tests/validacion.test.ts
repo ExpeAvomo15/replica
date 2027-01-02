@@ -17,7 +17,6 @@ it('acepta un PDF de hasta 10 MB y rechaza el resto', async () => {
   expect(await problemaDelPdf(new File(['hola'], 'falso.pdf'))).toContain('no es un PDF')
 })
 
-
 it('explica los errores habituales', () => {
   expect(explicarError({ message: 'Failed to fetch' }, 'No se pudo.')).toContain('conexión')
   expect(explicarError({ code: 'invalid_credentials' }, '')).toContain('contraseña')

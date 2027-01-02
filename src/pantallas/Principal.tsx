@@ -1,99 +1,57 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Dialogo } from '../componentes/Dialogo'
 import { ElegirPersonaje } from '../componentes/ElegirPersonaje'
-import { Guion } from '../componentes/Guion'
 import { NuevaSeparata } from '../componentes/NuevaSeparata'
-import { Progreso } from '../componentes/Progreso'
-import { Reparto } from '../componentes/Reparto'
-import { liberarAtascados, obtenerEscena, pedirAnalisis } from '../datos/escena'
-import { borrarSeparata, limpiarPendientes, obtenerActual } from '../datos/separatas'
-import type { Escena, Separata } from '../datos/tipos'
+import { Replicas } from '../componentes/Replicas'
+import { borrarTodo, guardarEscena, leerTodo } from '../datos/dispositivo'
+import type { Escena, Grabaciones } from '../datos/tipos'
 import { supabase } from '../lib/cliente'
 import { explicarError } from '../lib/errores'
 import { usarAccion } from '../lib/usarAccion'
 
-const CONSULTA_MS = 3000
+const SIN_GRABACIONES: Grabaciones = new Map()
 
-/** La única página: subir, elegir personaje y ensayar. */
-export function Principal({ userId }: { userId: string }) {
-  const [separata, setSeparata] = useState<Separata | null | undefined>(undefined)
-  const [escena, setEscena] = useState<Escena | null>(null)
+/** La única página: subir, elegir personaje, grabar las réplicas y ensayar. */
+export function Principal() {
+  /** undefined: aún no se sabe si quedó algo a medias. */
+  const [escena, setEscena] = useState<Escena | null | undefined>(undefined)
+  const [grabaciones, setGrabaciones] = useState(SIN_GRABACIONES)
+  /** Había una escena sin terminar: se pregunta antes de enseñarla. */
+  const [preguntar, setPreguntar] = useState(false)
+  const [confirmando, setConfirmando] = useState(false)
+  const [borrado, setBorrado] = useState(false)
   const [errorCarga, setErrorCarga] = useState('')
-  const [borrando, setBorrando] = useState(false)
-  const preparacion = usarAccion()
-  const borrado = usarAccion()
-  /** Solo se relanza solo un análisis que se ha visto empezar aquí. */
-  const siguiendo = useRef(false)
-
-  const recargar = useCallback(async () => {
-    const actual = await obtenerActual()
-    setEscena(actual?.estado === 'lista' ? await obtenerEscena(actual.id) : null)
-    setSeparata(actual)
-  }, [])
+  const borrar = usarAccion()
 
   const cargar = useCallback(async () => {
     setErrorCarga('')
     try {
-      await liberarAtascados()
-      await recargar()
+      const guardado = await leerTodo()
+      setGrabaciones(guardado?.grabaciones ?? SIN_GRABACIONES)
+      setPreguntar(guardado !== null)
+      setEscena(guardado?.escena ?? null)
     } catch (e) {
-      setErrorCarga(explicarError(e, 'No se ha podido cargar la escena.'))
+      setErrorCarga(explicarError(e, 'No se puede leer lo guardado en este dispositivo.'))
     }
-  }, [recargar])
+  }, [])
+  useEffect(() => void cargar(), [cargar])
 
-  useEffect(() => {
-    void cargar()
-    void limpiarPendientes(userId)
-  }, [cargar, userId])
-
-  const procesando = separata?.estado === 'procesando'
-  useEffect(() => {
-    if (!procesando) return
-    siguiendo.current = true
-    let consultando = false
-    const reloj = setInterval(() => {
-      if (consultando) return
-      consultando = true
-      // Sin conexión se vuelve a probar en la siguiente vuelta.
-      liberarAtascados()
-        .then(recargar)
-        .catch(() => {})
-        .finally(() => {
-          consultando = false
-        })
-    }, CONSULTA_MS)
-    return () => clearInterval(reloj)
-  }, [procesando, recargar])
-
-  // El segundo y último intento, cuando no cupo en la primera llamada.
-  const relanzar = separata?.estado === 'error' && separata.analisis_reintentar ? separata.id : null
-  useEffect(() => {
-    if (!relanzar || !siguiendo.current) return
-    siguiendo.current = false
-    pedirAnalisis(relanzar, true)
-      .then(recargar)
-      .catch(() => {}) // se queda el error del primer intento, con su botón
-  }, [relanzar, recargar])
-
-  async function preparar(id: string) {
-    await preparacion.ejecutar(() => pedirAnalisis(id), 'No se ha podido preparar la escena.')
-    await cargar()
+  async function cambiar(nueva: Escena) {
+    await guardarEscena(nueva)
+    setEscena(nueva)
   }
 
-  async function borrar() {
-    if (!separata) return
-    const bien = await borrado.ejecutar(async () => {
-      await borrarSeparata(separata)
-      await recargar()
-    }, 'No se ha podido borrar.')
-    if (bien) {
-      siguiendo.current = false
-      preparacion.setError('')
-      setBorrando(false)
-    }
+  async function terminar() {
+    const bien = await borrar.ejecutar(borrarTodo, 'No se ha podido borrar todo.')
+    if (!bien) return
+    setEscena(null)
+    setGrabaciones(SIN_GRABACIONES)
+    setPreguntar(false)
+    setConfirmando(false)
+    setBorrado(true)
   }
 
-  const ocupado = procesando || preparacion.ocupado
+  const errorBorrado = borrar.error && <p className="error" role="alert">{borrar.error}</p>
   return (
     <main className="pantalla">
       {errorCarga && (
@@ -104,51 +62,66 @@ export function Principal({ userId }: { userId: string }) {
           </button>
         </div>
       )}
-      {separata === undefined && !errorCarga && <p className="aviso" role="status">Cargando…</p>}
-      {separata === null && !preparacion.ocupado && (
-        <NuevaSeparata userId={userId} alGuardar={preparar} />
+      {escena === undefined && !errorCarga && <p className="aviso" role="status">Cargando…</p>}
+
+      {escena === null && (
+        <>
+          {borrado && <p className="titulo" role="status">Todo borrado</p>}
+          <NuevaSeparata
+            alPreparar={(nueva) => {
+              setGrabaciones(SIN_GRABACIONES)
+              setBorrado(false)
+              setEscena(nueva)
+            }}
+          />
+        </>
       )}
 
-      {ocupado && <Progreso desde={separata?.analisis_iniciado_en ?? null} />}
-      {separata && !ocupado && separata.estado !== 'lista' && (
+      {escena && preguntar && (
         <section>
-          <h1>Tu escena</h1>
-          {(preparacion.error || separata.mensaje_error) && (
-            <p className="error" role="alert">{preparacion.error || separata.mensaje_error}</p>
-          )}
+          <h1>Tienes una réplica sin terminar</h1>
+          {errorBorrado}
           <button
             type="button"
             className="boton principal"
-            onClick={() => void preparar(separata.id)}
+            disabled={borrar.ocupado}
+            onClick={() => {
+              borrar.setError('')
+              setPreguntar(false)
+            }}
           >
-            {separata.estado === 'error' ? 'Reintentar' : 'Preparar escena'}
+            Continuar
+          </button>
+          <button
+            type="button"
+            className="boton"
+            disabled={borrar.ocupado}
+            onClick={() => void terminar()}
+          >
+            {borrar.ocupado ? 'Borrando…' : 'Borrar todo'}
           </button>
         </section>
       )}
 
-      {separata && !ocupado && escena && (
+      {escena && !preguntar && (
         <>
-          <ElegirPersonaje separata={separata} escena={escena} recargar={recargar} />
-          {separata.mi_personaje_id && (
-            <>
-              <Reparto
-                key={separata.mi_personaje_id}
-                separata={separata}
-                escena={escena}
-                recargar={recargar}
-              />
-              <Guion separata={separata} escena={escena} recargar={recargar} />
-            </>
+          <ElegirPersonaje escena={escena} cambiar={cambiar} />
+          {escena.miPersonajeId && (
+            <Replicas
+              key={escena.miPersonajeId}
+              escena={escena}
+              grabaciones={grabaciones}
+              cambiar={cambiar}
+              alGrabar={(g) => setGrabaciones((antes) => new Map(antes).set(g.lineaId, g))}
+            />
           )}
+          <button type="button" className="boton" onClick={() => setConfirmando(true)}>
+            Réplica terminada
+          </button>
         </>
       )}
 
       <footer className="pie">
-        {separata && !preparacion.ocupado && (
-          <button type="button" className="enlace" onClick={() => setBorrando(true)}>
-            Nueva separata
-          </button>
-        )}
         <button
           type="button"
           className="enlace"
@@ -158,30 +131,30 @@ export function Principal({ userId }: { userId: string }) {
         </button>
       </footer>
 
-      {borrando && (
+      {confirmando && (
         <Dialogo
-          titulo="¿Empezar con otra separata?"
-          ocupado={borrado.ocupado}
-          alCerrar={() => setBorrando(false)}
+          titulo="¿Réplica terminada?"
+          ocupado={borrar.ocupado}
+          alCerrar={() => setConfirmando(false)}
         >
-          <p>Se borran la escena actual y su PDF. No se puede deshacer.</p>
-          {borrado.error && <p className="error" role="alert">{borrado.error}</p>}
+          <p>Se borran el guion y todas tus grabaciones. No se puede deshacer.</p>
+          {errorBorrado}
           <div className="acciones">
             <button
               type="button"
               className="boton"
-              disabled={borrado.ocupado}
-              onClick={() => setBorrando(false)}
+              disabled={borrar.ocupado}
+              onClick={() => setConfirmando(false)}
             >
               Cancelar
             </button>
             <button
               type="button"
               className="boton principal"
-              disabled={borrado.ocupado}
-              onClick={() => void borrar()}
+              disabled={borrar.ocupado}
+              onClick={() => void terminar()}
             >
-              {borrado.ocupado ? 'Borrando…' : 'Borrar'}
+              {borrar.ocupado ? 'Borrando…' : 'Borrar todo'}
             </button>
           </div>
         </Dialogo>

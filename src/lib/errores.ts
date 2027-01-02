@@ -13,6 +13,9 @@ const SIN_CONEXION = /failed to fetch|load failed|networkerror|network request f
 /** Explica qué ha pasado en una frase, sin jerga. */
 export function explicarError(error: unknown, accion: string): string {
   if (error instanceof ErrorVisible) return error.message
+  if (error instanceof DOMException && error.name === 'QuotaExceededError') {
+    return `${accion} No queda espacio en el dispositivo.`
+  }
   const e = (error ?? {}) as ErrorSupabase
   const mensaje = e.message ?? ''
   const estado = Number(e.statusCode ?? e.status)

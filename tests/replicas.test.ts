@@ -3,7 +3,7 @@ import type { Linea } from '../src/datos/tipos'
 import { contarReplicas, esMia, lineasQueDiceLaApp } from '../src/lib/replicas'
 
 const linea = (id: string, tipo: Linea['tipo'], personajes: string[]): Linea => ({
-  id, tipo, personajes, texto: `texto ${id}`, acotacion: '(susurrando)', ritmo: 'lento', pausa: 'larga',
+  id, tipo, personajes, texto: `texto ${id}`, acotacion: '(susurrando)', pausa: 'larga',
 })
 const LINEAS = [
   linea('encabezado', 'encabezado', []),

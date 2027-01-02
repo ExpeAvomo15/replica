@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
+import { CLAVE_ESPERA } from '../datos/dispositivo'
 import type { Escena } from '../datos/tipos'
-import type { Locutor } from '../ensayo/locutor'
+import type { Altavoz } from '../ensayo/altavoz'
 import type { Micro } from '../ensayo/micro'
 import { Motor } from '../ensayo/motor'
 import type { Situacion, Turno } from '../ensayo/motor'
 import { usarPantallaEncendida } from '../ensayo/pantallaEncendida'
 import { quienDice } from './Guion'
 
-const CLAVE_ESPERA = 'replica:espera'
 function esperaGuardada(): number {
   const n = Number(localStorage.getItem(CLAVE_ESPERA) ?? NaN)
   return n >= 0.3 && n <= 2 ? n : 0.8
@@ -17,16 +17,16 @@ interface Props {
   escena: Escena
   turnos: Turno[]
   micro: Micro | null
-  locutor: Locutor
+  altavoz: Altavoz
   alSalir: () => void
 }
 
-export function Ensayo({ escena, turnos, micro, locutor, alSalir }: Props) {
+export function Ensayo({ escena, turnos, micro, altavoz, alSalir }: Props) {
   const [situacion, setSituacion] = useState<Situacion>({ indice: 0, fase: 'app', aviso: '' })
   const [espera, setEspera] = useState(esperaGuardada)
   const esperaMs = useRef(espera * 1000)
   const [motor] = useState(
-    () => new Motor(turnos, locutor, micro, () => esperaMs.current, setSituacion),
+    () => new Motor(turnos, altavoz, micro, () => esperaMs.current, setSituacion),
   )
   const ref = useRef<HTMLDialogElement>(null)
   usarPantallaEncendida()
@@ -130,7 +130,7 @@ export function Ensayo({ escena, turnos, micro, locutor, alSalir }: Props) {
             type="button"
             className="boton principal sigue"
             onClick={() => {
-              locutor.desbloquear()
+              altavoz.desbloquear()
               motor.reanudar()
             }}
           >

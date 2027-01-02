@@ -15,5 +15,5 @@ export function App() {
 
   if (sesion === undefined) return <p className="pantalla aviso" role="status">Cargando…</p>
   if (sesion === null) return <Login />
-  return <Principal key={sesion.user.id} userId={sesion.user.id} />
+  return <Principal key={sesion.user.id} />
 }

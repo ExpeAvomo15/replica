@@ -6,7 +6,7 @@ interface Linea {
 
 /**
  * REGLA CLAVE: la única función que decide qué líneas dice la app en voz alta.
- * Escuchar una voz y ensayar pasan todos por aquí.
+ * Grabar y ensayar pasan por aquí.
  *
  * La app solo dice diálogos de otros personajes. Nunca dice:
  * - acotaciones ni encabezados;
@@ -14,8 +14,7 @@ interface Linea {
  * - una frase sin personaje asignado, porque podría ser mía;
  * - nada, si todavía no he elegido personaje.
  *
- * De cada línea se lee solo `texto`. `acotacion`, `ritmo` y `pausa`
- * no se pronuncian.
+ * De cada línea se graba solo `texto`. `acotacion` y `pausa` no se dicen.
  */
 export function lineasQueDiceLaApp<L extends Linea>(
   lineas: readonly L[],
@@ -33,3 +32,6 @@ export const esMia = (linea: Linea, miPersonajeId: string | null) =>
 
 export const contarReplicas = (lineas: readonly Linea[], personajeId: string) =>
   lineas.filter((l) => esMia(l, personajeId)).length
+
+/** "..." no se dice ni se graba: es un silencio. */
+export const sePronuncia = (texto: string) => /[\p{L}\p{N}]/u.test(texto)

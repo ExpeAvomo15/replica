@@ -1,22 +1,17 @@
-import { elegirPersonaje } from '../datos/escena'
-import type { Escena, Separata } from '../datos/tipos'
+import type { Escena } from '../datos/tipos'
 import { contarReplicas } from '../lib/replicas'
 import { usarAccion } from '../lib/usarAccion'
 
 interface Props {
-  separata: Separata
   escena: Escena
-  recargar: () => Promise<void>
+  cambiar: (nueva: Escena) => Promise<void>
 }
 
-export function ElegirPersonaje({ separata, escena, recargar }: Props) {
+export function ElegirPersonaje({ escena, cambiar }: Props) {
   const { ocupado, error, ejecutar } = usarAccion()
-  const yo = escena.personajes.find((p) => p.id === separata.mi_personaje_id)
+  const yo = escena.personajes.find((p) => p.id === escena.miPersonajeId)
   const elegir = (id: string | null) =>
-    void ejecutar(async () => {
-      await elegirPersonaje(separata.id, id)
-      await recargar()
-    }, 'No se ha podido elegir.')
+    void ejecutar(() => cambiar({ ...escena, miPersonajeId: id }), 'No se ha podido elegir.')
 
   return (
     <section>
